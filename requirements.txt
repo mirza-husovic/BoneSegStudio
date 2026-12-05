@@ -1,5 +1,4 @@
-# BoneSeg Studio — pinned dependencies (verified against the working
-# model330b3 environment, Python 3.11, Windows).
+# BoneSeg Studio — pinned dependencies (verified on Python 3.11, Windows).
 #
 # PyTorch is pinned to the CUDA 12.1 build. Install torch/vision from the
 # PyTorch index; the rest from PyPI:

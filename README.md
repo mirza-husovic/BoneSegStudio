@@ -15,7 +15,9 @@ and drawings never leave the machine. The one exception is the optional
 **Site view** map, which loads its map library and the Esri / OpenStreetMap
 basemap tiles from the internet. An optional
 `Dockerfile` is included for containerized deployment; the model weights stay
-outside the image and are mounted at runtime.
+outside the image and are mounted at runtime. The app is built for the Windows
+desktop: in a container the native file dialogs and *Open folder* do not work,
+so type paths instead.
 
 ![BoneSeg Studio — excavation photograph to vector bone drawing](docs/demo.png)
 
@@ -57,7 +59,7 @@ held-out grave at default settings, captured live from the running app.
 ## Highlights
 
 - **One-click inference** on JPG / PNG / TIFF / **GeoTIFF** (drag & drop or browse).
-- Reuses the **validated `predict.py` pipeline** exactly: sliding-window
+- **Same inference as the training-time evaluation**: sliding-window
   512 px patches, stride 256 overlap-averaging, threshold 0.5, optional
   4-way TTA, mixed precision on CUDA.
 - **Automatic GPU/CPU** selection — CUDA is used when available, otherwise
@@ -69,8 +71,8 @@ held-out grave at default settings, captured live from the running app.
   clean archaeological centerlines.
 - **One line per bone edge.** The model draws every bone's contour as a thin
   stroke; its spline-smoothed **centerline** is the drawing: what the Skeleton
-  view shows, what you edit, and what every export writes. (The two edges of
-  that stroke are kept only as an optional check layer, *mask edges*.)
+  view shows, what you edit, and what every export writes. (The stroke's
+  outer edge is kept only as an optional check layer, *mask edges*.)
 - **Vectorization** to **DXF** (AutoCAD), **GeoJSON** and **SVG**, in the
   input CRS when georeferenced.
 - **In-app georeferencing (GCP tool)**: load the survey point file (TXT / CSV /
@@ -148,6 +150,11 @@ curl.exe -L -o models\final7\best_bone_model.pth https://github.com/mirza-husovi
 That is the production model the app loads by default. See
 [License](#license) for the terms the weights are released under.
 
+**Optional — SAM 2 prompt tool (M).** Click-to-segment for features the bone
+model was not trained on (walls, stones). Install `pip install sam2` and put
+`sam2.1_hiera_base_plus.pt` in `models/sam2/` (or set `BONESEG_SAM2_PATH`).
+Without it everything else works; the tool just reports that SAM is missing.
+
 ---
 
 ## Running the application
@@ -177,7 +184,9 @@ Useful flags:
    fast postprocessing stage. The **overlay opacity** slider updates live.
 4. Correct the mask directly on the image: **Brush** adds bone, **Eraser**
    removes it, **Select** picks a whole connected component with one click
-   (press **Delete** to remove it). **Ctrl+Z / Ctrl+Y** undo/redo any step.
+   (press **Delete** to remove it), and **Keep (K)** deletes everything
+   outside a rectangle you drag around the skeleton (e.g. a neighbouring
+   grave). **Ctrl+Z / Ctrl+Y** undo/redo any step.
    **Apply edits** rebuilds the skeleton and vectors from your correction.
 5. Correct the **centerlines directly**: the **Line pen (P)** draws
    centerlines in any view (they become vector centerlines verbatim —
@@ -219,7 +228,7 @@ Useful flags:
 | Double-click (Pan tool) / `F` / **Fit** | Fit image to window |
 | `B` / `E` / `P` / `S` / `H` | Brush / Eraser / Line pen / Select / Pan |
 | `N` / `G` / `M` | Nodes (move line points) / GCP georeferencing / SAM |
-| `X` / `J` | Cut a centerline / join two line ends |
+| `X` / `J` / `K` | Cut a centerline / join two line ends / keep only a rectangle |
 | `[` `]` | Tool size down/up |
 | `1` `2` `3` `4` `5` | Overlay / Original / Mask / Skeleton / Clean view |
 | Ctrl+Z / Ctrl+Y | Undo / redo mask edits |
@@ -242,7 +251,7 @@ BoneSegStudio/
 │   │   └── registry.py          # ModelSpec registry + weight loaders (extensible)
 │   ├── inference/
 │   │   ├── device.py            # CUDA detection + CPU fallback
-│   │   └── engine.py            # sliding-window inference (ported from predict.py)
+│   │   └── engine.py            # sliding-window inference + TTA
 │   ├── data/
 │   │   ├── readers.py           # PIL / rasterio image loading (+ GCP sidecars)
 │   │   ├── writers.py           # mask, overlay, skeleton, GeoJSON, DXF, SVG, GeoTIFF
@@ -254,7 +263,7 @@ BoneSegStudio/
 │   │   └── site.py              # Site view: collect, place, export site plans
 │   ├── postprocessing/
 │   │   ├── cleanup.py           # threshold + small-object removal
-│   │   ├── skeleton.py          # medial axis + graph pruning
+│   │   ├── skeleton.py          # thinning + graph pruning
 │   │   └── vectorize.py         # skeleton→polylines, mask→smoothed edge rings
 │   └── webui/
 │       ├── server.py            # FastAPI endpoints + server-side state
@@ -286,7 +295,7 @@ flowchart TD
     A["Grave photo / orthophoto<br/>JPG · PNG · TIFF · GeoTIFF"] --> B["UNet · EfficientNet-B3<br/>sliding-window inference"]
     B --> C["Binary mask<br/>threshold + cleanup"]
     EDIT["Manual correction<br/>paint · erase · undo/redo"] -.-> C
-    C --> F["Medial-axis skeleton<br/>+ branch pruning"]
+    C --> F["Skeleton (thinning)<br/>+ branch pruning"]
     C --> G["Edge tracing<br/>(smoothed)"]
     F --> H["Centerline polylines<br/>spline-smoothed = the drawing"]
     G --> I["Mask edges<br/>(optional check layer)"]
@@ -305,20 +314,23 @@ flowchart TD
   grave kept together in one split). On held-out graves (scored within 50 px of the annotated
   skeleton): Dice 0.58, and F1 0.81 / 0.86 when a 3 px / 5 px positional
   tolerance is allowed (outlines are ~6 px wide, so
-  plain Dice heavily penalizes lines shifted by a pixel or two).
+  plain Dice heavily penalizes lines shifted by a pixel or two). The 50 px
+  window means false positives far from the skeleton (stones, roots, soil
+  texture) are not counted; expect to delete some of those in the editor.
 - **Weights:** published as a [release asset](https://github.com/mirza-husovic/BoneSegStudio/releases/latest)
   rather than committed to the repository. The active model is set by
-  `model_key` in `boneseg/config.py`; a registered model loads its checkpoint
-  from `models/<key>/best_bone_model.pth`, and `BONESEG_MODEL_PATH` can
+  `model_key` in `boneseg/config.py` (default `model7`); its checkpoint is
+  read from `models/final7/best_bone_model.pth`, and `BONESEG_MODEL_PATH` can
   override the path.
 - **Inference:** reflect-padded sliding window (patch 512, stride 256),
   sigmoid probabilities averaged over overlaps; optional 4-way flip TTA.
 - **Postprocessing:** threshold (default 0.5) → remove small components →
-  medial-axis skeleton → prune short terminal branches and isolated fragments
-  → spline-smoothed centerline polylines.
+  skeleton (Zhang-Suen thinning; medial axis selectable in `config.py`) →
+  prune short terminal branches and isolated fragments → spline-smoothed
+  centerline polylines.
 - **Coordinates:** georeferenced inputs produce geo-space rasters, GeoJSON and
   DXF in the input CRS; plain images use pixel coordinates with Y negated to
-  match QGIS's placement of an ungeoreferenced raster (identical to `predict.py`).
+  match QGIS's placement of an ungeoreferenced raster.
   Photos are georeferenced in the app from survey points (GCP tool); the fit is
   stored next to the photo as `<photo>.gcps.json` plus a world file, so the
   photo reopens georeferenced.

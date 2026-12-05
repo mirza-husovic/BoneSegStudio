@@ -10,6 +10,9 @@
 #       boneseg
 #
 # The container serves the local web UI on http://localhost:7860
+#
+# Note: the app is built for the Windows desktop. Native file/folder dialogs
+# and "Open folder" are unavailable in a container; type paths instead.
 
 FROM python:3.11-slim
 
@@ -33,7 +36,7 @@ COPY . .
 
 # Where the app looks for the checkpoint INSIDE the container. The file itself
 # is supplied at runtime via the bind mount above — never copied into the image.
-ENV BONESEG_MODEL_PATH=/models/model367b3/best_bone_model.pth
+ENV BONESEG_MODEL_PATH=/models/final7/best_bone_model.pth
 
 EXPOSE 7860
 

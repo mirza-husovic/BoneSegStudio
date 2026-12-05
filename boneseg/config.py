@@ -1,11 +1,12 @@
 """Central configuration for BoneSeg Studio.
 
-All defaults mirror the values used by the original ``model330b3/predict.py``
-so that this application reproduces the validated inference pipeline exactly:
+The inference defaults match the training-time evaluation of the model:
 
     patch 512 / stride 256 (overlap-averaging), threshold 0.5,
-    min component 32 px, optional 4-way TTA, AMP on CUDA,
-    spline smoothing 200 / density 4 / downsample 5.
+    min component 32 px, optional 4-way TTA, AMP on CUDA.
+
+Postprocessing defaults: Zhang-Suen thinning, branch pruning 20 px,
+min fragment 40 px, spline smoothing 100 / density 4 / downsample 5.
 """
 
 from __future__ import annotations
@@ -45,7 +46,7 @@ LOGS_DIR: Path = PROJECT_ROOT / "logs"
 OUTPUTS_DIR: Path = PROJECT_ROOT / "outputs"
 
 # Staging folder for corrected training pairs saved from the app ("Save to
-# training set"). Kept SEPARATE from UNET_DATASET_FINAL4 on purpose — the
+# training set"). Kept SEPARATE from the training dataset on purpose — the
 # user merges staged pairs into the real dataset manually. Layout mirrors
 # the dataset: images/ + masks/ + overlays/ + dataset_manifest.csv.
 TRAINING_STAGING_DIR: Path = Path.home() / "Desktop" / "UNET_STAGING"

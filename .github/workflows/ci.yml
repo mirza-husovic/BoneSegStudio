@@ -30,9 +30,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      # Weight-free unit tests only: GCP parsing, georeferencing math, DXF,
-      # catalog-plate and site-plan export, outline smoothing. The smoke test needs the model checkpoint, which
-      # ships as a release asset rather than in the repo, so it is run locally.
+      # Every weight-free test: GCP parsing, georeferencing math, DXF,
+      # catalog plate, site-plan export, and the editor regressions (vector
+      # lock, full-res edit window, end-to-end editor flow). The smoke test
+      # needs the model checkpoint, which ships as a release asset rather
+      # than in the repo, so it is run locally.
       - name: Run unit tests
         run: |
           python tests/test_gcp_parse.py
@@ -40,3 +42,6 @@ jobs:
           python tests/test_plate.py
           python tests/test_dxf_image.py
           python tests/test_site_export.py
+          python tests/test_vector_lock.py
+          python tests/test_fullres_window.py
+          python tests/test_editor_flow.py

@@ -2132,7 +2132,21 @@ $("#applysettings").addEventListener("click", async () => {
   }
 });
 
+/* A rebuild on a big grave takes several seconds: say so on the button
+   itself, where the user is looking, until the server answers. */
 $("#applyedits").addEventListener("click", async () => {
+  const btn = $("#applyedits");
+  if (btn.dataset.working) return;
+  btn.dataset.working = "1";
+  const label = btn.textContent;
+  btn.textContent = "⏳ Applying…";
+  try { await applyEdits(); } finally {
+    btn.textContent = label;
+    delete btn.dataset.working;
+  }
+});
+
+async function applyEdits() {
   if (S.vecDirty) { await applyVectorEdits(); return; }
   if (!S.dirty || !S.result) return;
   setBusy(true);
@@ -2175,7 +2189,7 @@ $("#applyedits").addEventListener("click", async () => {
   } finally {
     setBusy(false);
   }
-});
+}
 
 /* ------------------------------------------------------------------ */
 /* Job polling                                                          */
@@ -2344,8 +2358,11 @@ function applyCrsGuess(guess) {
   $("#gcpepsg").value = String(guess.epsg);
   $("#gcpswap").checked = !!guess.swap;
   if (guess.confidence === "high") {
+    const utm = guess.candidates.some((c) => c.epsg >= 32601 && c.epsg <= 32760);
     hint.textContent = `🌍 Auto-detected: EPSG:${guess.epsg} (${guess.name})` +
-      (guess.swap ? ", E/N swapped" : "") + " — change above if wrong.";
+      (guess.swap ? ", E/N swapped" : "") + " — change above if wrong." +
+      (utm && !(guess.epsg >= 32601 && guess.epsg <= 32760)
+        ? " (UTM would also fit these numbers — only if the receiver was set to UTM.)" : "");
     hint.className = "hint ok";
   } else {
     const alts = guess.candidates
@@ -2389,11 +2406,14 @@ $("#gcpdrop").addEventListener("drop", (e) => {
 function gcpQueueInfo() {
   const pool = currentGcpPool();
   const auto = $("#gcpauto").checked && pool.length >= 3;
-  $("#gcpqueue").textContent = gcpQueue.length
-    ? (auto
-        ? `${pool.length} point(s) in pool — click each on the photo, any order (auto-match on Apply).`
-        : `${gcpQueue.length} point(s) left — next click places “${gcpQueue[0].id || gcpQueue[0].e}”.`)
-    : "";
+  // In auto mode the pool never runs out (clicks are matched on Apply), so
+  // the line stays put — a vanishing line would shift the Apply button.
+  $("#gcpqueue").textContent = auto
+    ? `${pool.length} point(s) in pool, ${gcps.length} clicked — click them on the photo, ` +
+      "any order (auto-match on Apply)."
+    : gcpQueue.length
+      ? `${gcpQueue.length} point(s) left — next click places “${gcpQueue[0].id || gcpQueue[0].e}”.`
+      : "";
 }
 $("#gcpauto").addEventListener("change", gcpQueueInfo);
 $("#gcpcodefilter").addEventListener("input", () => {
@@ -2429,6 +2449,7 @@ $("#gcptablewrap").addEventListener("click", (e) => {
   const b = e.target.closest("button.gcpdel");
   if (!b) return;
   gcps.splice(+b.dataset.i, 1);
+  gcpQueueInfo();
   renderGcpTable();
   requestDraw();
 });
@@ -2507,34 +2528,49 @@ $("#gcpapply").addEventListener("click", async () => {
     updateStats();
     const st = $("#gcpstatus");
     const worst = Math.max(...res.residuals_m);
-    st.className = (worst > 0.15 || res.ambiguous || res.region_warning || res.region_corrected) ? "hint bad" : "hint ok";
+    const persp = res.mode === "homography";
+    const noCheck = res.no_check || (persp && gcps.length === 4);
+    // One result line, then only the checks that need the user — most
+    // important first. Informational notes come last, without ⚠.
+    const warns = [];
+    if (res.region_warning) warns.push(res.region_warning);
+    if (!persp && worst > 0.15) {
+      warns.push("Large residuals — oblique photo (add a 4th/5th point for perspective " +
+                 "correction), or a mistyped digit?");
+    }
+    if (noCheck) {
+      warns.push(`${gcps.length} points fix the ${persp ? "perspective" : "affine"} exactly, ` +
+                 "so the residuals read 0 and check nothing" +
+                 (res.matched ? " (nor can the auto-match pairing be verified)" : "") +
+                 " — click one more point for a real check.");
+    } else if (res.ambiguous) {
+      warns.push("Symmetric point layout — the pairing was chosen by least distortion + click " +
+                 "order. Check it on the map, or click one extra point.");
+    }
+    if (res.auto_swapped) warns.push("E/N were swapped in your points (geodetic Y/X) — corrected automatically.");
+    if (res.region_corrected) {
+      warns.push("The auto-match's orientation guess disagreed with the CRS — the CRS was followed. Check it on the map.");
+    }
+    const notes = [];
+    if (res.matched) notes.push("Points auto-matched — the table shows the pairing.");
+    if (persp) {
+      notes.push("Oblique photo — perspective corrected. Vectors are exact; for the photo in " +
+                 "GIS/CAD use the <b>GeoTIFF photo</b> / DXF export (rectified).");
+    }
+    if (res.world_files.length) {
+      notes.push(`World file written (${res.world_files.join(", ")}) — the photo opens georeferenced in QGIS.`);
+    }
+    st.className = (res.region_warning || worst > 0.15) ? "hint bad" : (warns.length ? "hint warn" : "hint ok");
     st.innerHTML =
-      (res.region_warning ? `⚠⚠ ${res.region_warning}<br>` : "") +
-      (res.region_corrected ? "<br>⚠ The auto-match's click-orientation guess conflicted with the " +
-                              "surveyed CRS (near-symmetric point layout) — E/N were flipped back to " +
-                              "match the CRS. Verify in QGIS." : "") +
-      `Applied (<b>${res.mode === "homography" ? "perspective" : "affine"}</b>) — ` +
+      `Applied (<b>${persp ? "perspective" : "affine"}</b>) — ` +
       `RMS <b>${(res.rms_m * 100).toFixed(1)} cm</b>, per point: ` +
       res.residuals_m.map((r, i) => `#${i + 1} ${(r * 100).toFixed(1)}`).join(", ") + " cm." +
-      (res.matched ? "<br>Points auto-matched — table shows the pairing." : "") +
-      (res.auto_swapped ? "<br>⚠ E/N were SWAPPED in your points — corrected automatically (geodetic Y/X)." : "") +
-      (res.ambiguous ? "<br>⚠ Symmetric point layout — pairing resolved by least distortion + click order. " +
-                       "To be safe: click the points in file order, or click one extra (5th) point. Verify in QGIS." : "") +
-      (res.mode === "homography"
-        ? "<br>Oblique photo detected — perspective corrected. Vectors are exact; " +
-          "for the photo in GIS/CAD use the <b>GeoTIFF photo</b> / DXF export (rectified, no stretching). " +
-          (gcps.length === 4 ? "⚠ 4 points = no redundancy, residuals read 0 — a 5th point gives a real check. " : "")
-        : "") +
-      (res.mode !== "homography" && worst > 0.15
-        ? "<br>⚠ Large residuals — oblique photo (add a 4th/5th point for perspective correction), or a mistyped digit?"
-        : "") +
-      (res.world_files.length
-        ? `<br>World file written (${res.world_files.join(", ")}) — the photo now opens georeferenced in QGIS.`
-        : "");
+      warns.map((w) => `<br>⚠ ${w}`).join("") +
+      notes.map((n) => `<br>${n}`).join("");
     if (res.region_warning) {
       toast(`⚠ ${res.region_warning}`, "error", 15000);
-    } else if (res.region_corrected) {
-      toast("⚠ Auto-match's orientation guess conflicted with the CRS — E/N flipped back automatically. Verify in QGIS.", "error", 12000);
+    } else if (warns.length) {
+      toast("Georeferenced — but see the ⚠ notes in the GCP panel.", "", 9000);
     } else {
       toast(`Georeferenced — RMS ${(res.rms_m * 100).toFixed(1)} cm. Exports are now in real coordinates.`, "ok", 8000);
     }

@@ -166,7 +166,6 @@
           <input id="gcpcodefilter" type="text" list="gcpcodelist" placeholder="e.g. GR085 — narrows the pool to this grave" spellcheck="false">
           <datalist id="gcpcodelist"></datalist>
         </div>
-        <div id="gcptablewrap"></div>
         <label class="check" title="Match clicks to the loaded points by geometry — click order and point order become irrelevant"><input id="gcpauto" type="checkbox" checked> auto-match points (order-free)</label>
         <div class="btnrow" id="gcpcrsrow">
           <label class="lbl-inline" for="gcpepsg">EPSG</label>
@@ -187,6 +186,9 @@
         <button id="gcpapply" class="btn primary block" type="button">✓ Apply georeference</button>
         <div id="gcpstatus" class="hint"></div>
         <button id="gcpmapbtn" class="btn block" type="button" title="Show this grave on the site map (with the other graves you added there)">🗺 Check on the map</button>
+        <!-- Below the Apply button on purpose: the table grows with every click,
+             and nothing above Apply may move while points are being placed. -->
+        <div id="gcptablewrap"></div>
       </div>
       <div id="sampanel" hidden>
         <h4>🪄 SAM prompt</h4>

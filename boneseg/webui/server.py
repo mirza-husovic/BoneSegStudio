@@ -362,6 +362,7 @@ def _pp_from(payload: dict) -> PostprocessSettings:
         threshold_mode=mode,
         adaptive_floor=float(payload.get("adaptive_floor", d.adaptive_floor)),
         erode_px=int(payload.get("erode_px", d.erode_px)),
+        split_wide=bool(payload.get("split_wide", d.split_wide)),
     )
 
 
@@ -485,6 +486,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                 "adaptive": d.threshold_mode == "adaptive",
                 "adaptive_floor": d.adaptive_floor,
                 "erode_px": d.erode_px,
+                "split_wide": d.split_wide,
                 "opacity": disp.overlay_opacity,
                 "use_tta": config.inference.use_tta,
                 "out_dir": str(OUTPUTS_DIR),

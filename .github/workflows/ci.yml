@@ -43,5 +43,6 @@ jobs:
           python tests/test_dxf_image.py
           python tests/test_site_export.py
           python tests/test_vector_lock.py
+          python tests/test_split_wide.py
           python tests/test_fullres_window.py
           python tests/test_editor_flow.py

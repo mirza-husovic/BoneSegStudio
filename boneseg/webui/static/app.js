@@ -1788,6 +1788,7 @@ function ppSettings() {
     min_skeleton_px: minSkelSl.get(),
     adaptive: adaptiveCb.checked,
     adaptive_floor: adaptiveFloorSl.get(),
+    split_wide: $("#splitwide").checked,
   };
 }
 
@@ -2862,6 +2863,7 @@ async function init() {
   minSkelSl.set(st.defaults.min_skeleton_px);
   adaptiveCb.checked = !!st.defaults.adaptive;
   adaptiveFloorSl.set(st.defaults.adaptive_floor ?? 0.30);
+  $("#splitwide").checked = !!st.defaults.split_wide;
   syncAdaptiveUi();
   opacitySl.set(st.defaults.opacity);
   S.opacity = st.defaults.opacity;

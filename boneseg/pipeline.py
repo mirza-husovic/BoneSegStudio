@@ -193,6 +193,9 @@ class BonePipeline:
                 prob, settings.threshold, settings.min_component_px,
                 erode_px=settings.erode_px,
             )
+        if settings.split_wide:
+            from boneseg.postprocessing.cleanup import split_wide_bands
+            mask = split_wide_bands(mask, factor=settings.split_wide_factor)
         return self._assemble(
             source_path, image, georef, prob, mask, settings, inference_seconds, time.time() - t0
         )

@@ -99,6 +99,13 @@ class PostprocessSettings:
     adaptive_offset: float = -0.03  # subtracted from the local mean
     adaptive_floor: float = 0.30    # absolute minimum prob to keep anywhere
 
+    # Split merged strokes: a band wider than split_wide_factor x the
+    # typical stroke is cut along its middle into two lines (see
+    # postprocessing.cleanup.split_wide_bands). Off by default: it can
+    # double a single line where the model was merely unsure.
+    split_wide: bool = False
+    split_wide_factor: float = 1.5
+
     # Skeletonization
     prune_branch_px: int = 20       # remove terminal skeleton branches shorter than this
     min_skeleton_px: int = 40       # remove isolated skeleton fragments shorter than this

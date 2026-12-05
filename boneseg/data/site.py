@@ -221,7 +221,8 @@ def index_exports(root: Path | None, max_depth: int = 4) -> dict[str, dict]:
     When the same grave was exported to several folders the newest export
     wins (a re-export after fixing the georeference replaces the old one).
     A DXF counts only as ``<stem>/<stem>.dxf`` or next to that grave's
-    GeoJSON, so site-wide DXFs (master.dxf, site plans) are not graves."""
+    GeoJSON, so site-wide DXFs (site plans, master.dxf from older
+    versions) are not graves."""
     found: dict[str, dict] = {}
     if root is None or not Path(root).is_dir():
         return found

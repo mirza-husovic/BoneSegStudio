@@ -2235,14 +2235,12 @@ $("#exportbtn").addEventListener("click", async () => {
     const res = await apiPost("/api/export", {
       choices,
       out_dir: $("#outdir").value,
-      append_master: $("#mastercb").checked,
       opacity: S.opacity,
       plate_site: $("#sitename").value,
     });
     const st = $("#exportstatus");
     st.innerHTML = `Exported <b>${res.files.length}</b> file(s) to <code>${res.target}</code> ` +
       `<a href="#" id="revealout">open folder</a>` +
-      (res.master ? `<br>Master updated: <code>${res.master}</code>` : "") +
       (res.note ? `<br>⚠ ${res.note}` : "");
     if (res.note) toast(res.note, "error", 9000);
     $("#revealout").addEventListener("click", (e) => {
@@ -2672,7 +2670,6 @@ $("#batchrun").addEventListener("click", async () => {
       use_tta: $("#ttacb").checked,
       ...ppSettings(),
       choices,
-      append_master: $("#batchmaster").checked,
       opacity: S.opacity,
       plate_site: $("#sitename").value,
     });

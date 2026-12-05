@@ -71,7 +71,6 @@
         <label class="check"><input type="checkbox" value="plate"> Plate (PDF)</label>
         <label class="check" title="The photo itself as a georeferenced GeoTIFF — needs GCPs or a geo input"><input type="checkbox" value="geotiff"> GeoTIFF photo</label>
       </div>
-      <label class="check"><input id="mastercb" type="checkbox"> Append to site master file</label>
       <label class="lbl" for="sitename">Site name <span class="hint">(printed on plates)</span></label>
       <input id="sitename" type="text" spellcheck="false" placeholder="e.g. site name">
       <label class="lbl" for="outdir">Output directory</label>
@@ -224,7 +223,7 @@
       <input id="batchin" type="text" placeholder="C:\path\to\images" spellcheck="false">
       <label class="lbl">Output folder</label>
       <input id="batchout" type="text" spellcheck="false">
-      <label class="check"><input id="batchmaster" type="checkbox" checked> Build combined master file (GPKG + DXF + GeoJSON)</label>
+      <div class="hint">For one site file (DXF / GeoPackage / PDF) open <b>Site</b> and add the output folder.</div>
       <button id="batchrun" class="btn primary" type="button">▶ Process folder</button>
       <div id="batchsummary" class="hint"></div>
       <button id="gcpbatchlink" class="btn sm" type="button" hidden>🌍 Georeference this batch</button>

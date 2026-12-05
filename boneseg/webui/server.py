@@ -378,7 +378,6 @@ def _export_from(payload: dict) -> ExportSettings:
         save_svg="svg" in choices,
         save_plate="plate" in choices,
         save_geotiff="geotiff" in choices,
-        append_master=bool(payload.get("append_master", False)),
         plate_site=str(payload.get("plate_site", "")).strip(),
         plate_note=str(payload.get("plate_note", "")).strip(),
     )
@@ -1006,7 +1005,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
             exp = _export_from(payload)
             if not any([exp.save_mask, exp.save_overlay, exp.save_skeleton,
                         exp.save_geojson, exp.save_dxf, exp.save_svg,
-                        exp.save_plate, exp.save_geotiff, exp.append_master]):
+                        exp.save_plate, exp.save_geotiff]):
                 raise HTTPException(400, "Select at least one export format.")
             display = DisplaySettings(overlay_opacity=float(payload.get("opacity", 0.55)))
             target = Path(exp.output_dir) / state.result.source_path.stem
@@ -1014,8 +1013,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                 written = state.pipeline.export(state.result, exp, display, out_dir=target)
             except ValueError as exc:
                 raise HTTPException(400, str(exc))
-            resp = {"files": [str(p) for p in written], "target": str(target),
-                    "master": str(Path(exp.output_dir) / "master.dxf") if exp.append_master else None}
+            resp = {"files": [str(p) for p in written], "target": str(target)}
             if exp.save_geotiff and state.result.georef is None:
                 resp["note"] = ("GeoTIFF photo skipped — the image has no "
                                 "georeference yet (use the GCP tool, key G).")

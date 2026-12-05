@@ -259,7 +259,6 @@ BoneSegStudio/
 │   │   ├── crs_guess.py         # EPSG detection from coordinate magnitudes
 │   │   ├── georef_fit.py        # GCP affine / homography fit, rectification
 │   │   ├── plate.py             # A4 catalogue plate PDF
-│   │   ├── master.py            # optional cumulative master file
 │   │   └── site.py              # Site view: collect, place, export site plans
 │   ├── postprocessing/
 │   │   ├── cleanup.py           # threshold + small-object removal
@@ -344,16 +343,6 @@ flowchart TD
   `<grave>_PHOTO`; GeoPackage layers `bone_lines`, `mask_edges`,
   `photo_footprints` (attribute `grave`) plus one GeoTIFF per photo; an A3 PDF
   at the largest standard scale (1:20 ... 1:10 000) that fits the graves.
-- **Site master file** (older and optional; the Site view does this better,
-  with photos, checks and a PDF): the *Append to site master file* option merges every
-  exported grave into ONE site file set in the output directory:
-  `master.gpkg` (GeoPackage — true per-grave layers `<grave>_outlines` /
-  `<grave>_centerlines` in QGIS), `master.dxf` (per-grave CAD layers) and
-  `master_centerlines/outlines.geojson` (single layer with an `image`
-  attribute — GeoJSON has no layer concept). Re-export replaces instead of
-  duplicating. Georeferenced graves land at their true world positions;
-  plain photos are laid out in a strip. In `master.dxf` the outline layers are
-  switched off, as in the per-grave DXF.
 - **Viewer:** scroll = zoom, drag = pan, double-click = reset on the
   Overlay / Original / Mask / Skeleton tabs.
 

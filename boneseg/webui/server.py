@@ -1357,6 +1357,14 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                 if warn:
                     extras["region_warning"] = warn
 
+            # The auto-match's mirror swap and the CRS flip-back undo each
+            # other: the points were right as given, so neither is news.
+            if extras.get("auto_swapped") and extras.get("region_corrected"):
+                extras.pop("auto_swapped")
+                extras.pop("region_corrected")
+            # 3 points fix an affine exactly (residuals read 0): no check.
+            extras["no_check"] = len(gcps) == 3
+
             state.georef = georef2
             _rewire(georef2)
             sidecar.write_text(json.dumps(

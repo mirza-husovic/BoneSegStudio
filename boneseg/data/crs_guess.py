@@ -93,9 +93,19 @@ def guess_crs(points: list[dict]) -> dict:
     if not passed:
         return empty
     best = passed[0]
+    # HTRS96/TM and UTM 33N/34N share the same number ranges over Croatia,
+    # so UTM "passes" for every HTRS96 file. Only a second NATIONAL grid
+    # (e.g. 3908 vs 31276, a few hundred metres apart) makes the guess
+    # genuinely ambiguous; UTM alternatives are reported but don't count.
+    national = [c for c in passed if not _is_utm(c["epsg"])]
+    confident = len(passed) == 1 or (len(national) == 1 and national[0] is best)
     return {"epsg": best["epsg"], "name": best["name"], "swap": best["swap"],
-             "confidence": "high" if len(passed) == 1 else "ambiguous",
+             "confidence": "high" if confident else "ambiguous",
              "candidates": passed}
+
+
+def _is_utm(epsg: int) -> bool:
+    return 32601 <= epsg <= 32660 or 32701 <= epsg <= 32760
 
 
 # A GNSS controller left without a projection set often records in a bare

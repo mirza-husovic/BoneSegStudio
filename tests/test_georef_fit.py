@@ -205,4 +205,16 @@ expect = apply_homography(H_TRUE, line_px)
 assert np.allclose(np.array(out_line), expect, atol=1e-3)
 print("polylines through homography OK")
 
+# CRS guess: UTM shares HTRS96/TM's number range, so it must not make an
+# HTRS96 file "ambiguous"; two national grids (3908 vs 31276) still do.
+from boneseg.data.crs_guess import guess_crs
+htrs = [{"e": 519357.27, "n": 5050879.34}, {"e": 519356.80, "n": 5050879.10}]
+g = guess_crs(htrs)
+assert g["epsg"] == 3765 and g["confidence"] == "high", g
+assert any(c["epsg"] in (32633, 32634) for c in g["candidates"]), g
+hdks = [{"e": 6519357.0, "n": 5050879.0}]
+g = guess_crs(hdks)
+assert g["epsg"] == 3908 and g["confidence"] == "ambiguous", g
+print("CRS guess: HTRS96 confident despite UTM, HDKS zone 6 ambiguous OK")
+
 print("GEOREF FIT TEST PASSED")

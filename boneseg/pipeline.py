@@ -33,7 +33,6 @@ from boneseg.config import (
 )
 from boneseg.data import (
     GeoRef,
-    append_to_master,
     read_image,
     render_overlay,
     save_dxf,
@@ -462,12 +461,7 @@ class BonePipeline:
         display: DisplaySettings,
         out_dir: Path | None = None,
     ) -> list[Path]:
-        """Write the selected artifacts for one result; returns written paths.
-
-        When ``export.append_master`` is set, the vectors are additionally
-        merged into the site-wide master files in ``export.output_dir``
-        (one GeoJSON pair + one DXF for ALL exported graves).
-        """
+        """Write the selected artifacts for one result; returns written paths."""
         out_dir = Path(out_dir) if out_dir is not None else Path(export.output_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         stem = result.source_path.stem
@@ -521,14 +515,6 @@ class BonePipeline:
             )
             if plate_path is not None:
                 written.append(plate_path)
-        if export.append_master:
-            written.extend(
-                append_to_master(
-                    Path(export.output_dir), stem,
-                    result.rings(), result.polylines_out, result.georef,
-                    image_width=result.width, image_height=result.height,
-                )
-            )
 
         logger.info("Exported %d files for %s -> %s", len(written), stem, out_dir)
         return written

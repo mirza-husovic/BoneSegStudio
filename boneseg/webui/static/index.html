@@ -71,7 +71,6 @@
         <label class="check"><input type="checkbox" value="plate"> Plate (PDF)</label>
         <label class="check" title="The photo itself as a georeferenced GeoTIFF — needs GCPs or a geo input"><input type="checkbox" value="geotiff"> GeoTIFF photo</label>
       </div>
-      <label class="check"><input id="mastercb" type="checkbox"> Append to site master file</label>
       <label class="lbl" for="sitename">Site name <span class="hint">(printed on plates)</span></label>
       <input id="sitename" type="text" spellcheck="false" placeholder="e.g. site name">
       <label class="lbl" for="outdir">Output directory</label>
@@ -107,6 +106,7 @@
         <button data-tool="pen" class="tbtn" title="Line pen (P) — click to place points, double-click or Enter to finish. Snaps to existing lines (green ring) so joins are exact">✒ Line</button>
         <button data-tool="node" class="tbtn" title="Nodes (N) — drag a point to move it; double-click a line to insert a point; click a line then Del removes it; drag a rectangle over points to select many, then Del">◈ Nodes</button>
         <button data-tool="select" class="tbtn" title="Select component (S) — click a blob (or a centerline in Skeleton/Clean view), then Delete">⬚ Select</button>
+        <button data-tool="keep" class="tbtn" title="Keep area (K) — drag a rectangle around the skeleton; everything OUTSIDE it is deleted (centerlines in Skeleton/Clean view, mask in the other views). Ctrl+Z undoes, Apply edits saves">⛶ Keep</button>
         <button data-tool="gcp" class="tbtn" title="Georeference (G) — click 3+ points on the photo, enter their surveyed E/N, Apply">🌍 GCP</button>
         <button data-tool="sam" class="tbtn" title="SAM prompt (M) — click=include, Shift+click=exclude, drag=box. Any feature, not just bones.">🪄 Sam</button>
       </div>
@@ -165,7 +165,6 @@
           <input id="gcpcodefilter" type="text" list="gcpcodelist" placeholder="e.g. GR085 — narrows the pool to this grave" spellcheck="false">
           <datalist id="gcpcodelist"></datalist>
         </div>
-        <div id="gcptablewrap"></div>
         <label class="check" title="Match clicks to the loaded points by geometry — click order and point order become irrelevant"><input id="gcpauto" type="checkbox" checked> auto-match points (order-free)</label>
         <div class="btnrow" id="gcpcrsrow">
           <label class="lbl-inline" for="gcpepsg">EPSG</label>
@@ -186,6 +185,9 @@
         <button id="gcpapply" class="btn primary block" type="button">✓ Apply georeference</button>
         <div id="gcpstatus" class="hint"></div>
         <button id="gcpmapbtn" class="btn block" type="button" title="Show this grave on the site map (with the other graves you added there)">🗺 Check on the map</button>
+        <!-- Below the Apply button on purpose: the table grows with every click,
+             and nothing above Apply may move while points are being placed. -->
+        <div id="gcptablewrap"></div>
       </div>
       <div id="sampanel" hidden>
         <h4>🪄 SAM prompt</h4>
@@ -221,7 +223,7 @@
       <input id="batchin" type="text" placeholder="C:\path\to\images" spellcheck="false">
       <label class="lbl">Output folder</label>
       <input id="batchout" type="text" spellcheck="false">
-      <label class="check"><input id="batchmaster" type="checkbox" checked> Build combined master file (GPKG + DXF + GeoJSON)</label>
+      <div class="hint">For one site file (DXF / GeoPackage / PDF) open <b>Site</b> and add the output folder.</div>
       <button id="batchrun" class="btn primary" type="button">▶ Process folder</button>
       <div id="batchsummary" class="hint"></div>
       <button id="gcpbatchlink" class="btn sm" type="button" hidden>🌍 Georeference this batch</button>

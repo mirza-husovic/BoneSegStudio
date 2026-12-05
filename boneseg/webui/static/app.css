@@ -111,7 +111,7 @@ input[type=checkbox] { accent-color: var(--accent); }
 #view { position: absolute; inset: 0; width: 100%; height: 100%;
   touch-action: none; display: block; }
 #view.tool-brush, #view.tool-eraser { cursor: none; }
-#view.tool-pen, #view.tool-select { cursor: crosshair; }
+#view.tool-pen, #view.tool-select, #view.tool-keep { cursor: crosshair; }
 #view.tool-pan { cursor: grab; }
 #view.panning { cursor: grabbing !important; }
 #emptystate {
@@ -147,10 +147,17 @@ input[type=checkbox] { accent-color: var(--accent); }
 #gcppanel, #sampanel {
   position: absolute; top: 10px; right: 10px; width: 300px; max-height: 92%;
   overflow-y: auto; z-index: 10; padding: 12px;
+  /* Reserve the scrollbar's room up front: a bar appearing mid-way (the
+     click table growing) would re-wrap the text and nudge the buttons. */
+  scrollbar-gutter: stable;
   background: rgba(23, 30, 38, .96); border: 1px solid var(--border);
   border-radius: var(--radius); display: flex; flex-direction: column; gap: 8px;
   box-shadow: 0 6px 24px rgba(0,0,0,.5);
 }
+/* A flex column with max-height SHRINKS its children once they overflow:
+   the growing click table squashed the point box to 14 px and the
+   "N point(s) in pool" line to 0 px, so everything jumped. Scroll instead. */
+#gcppanel > *, #sampanel > * { flex-shrink: 0; }
 #gcppanel h4, #sampanel h4 { margin: 0; font-size: 13.5px; }
 #gcppanel textarea {
   width: 100%; resize: vertical; padding: 6px 8px; border-radius: 8px;
@@ -168,6 +175,7 @@ input[type=checkbox] { accent-color: var(--accent); }
 #gcpcrsrow #gcpepsg { width: 70px; flex: 0 0 auto; }
 #gcpstatus.ok { color: var(--accent); }
 #gcpstatus.bad { color: var(--danger); }
+#gcpstatus.warn { color: #f59e0b; }
 #gcpcrsguess.ok { color: var(--accent); }
 #gcpcrsguess.bad { color: var(--danger); }
 
@@ -181,7 +189,10 @@ input[type=checkbox] { accent-color: var(--accent); }
 
 /* ---------- toasts ---------- */
 #toasts { position: fixed; right: 16px; bottom: 42px; display: flex;
-  flex-direction: column; gap: 8px; z-index: 50; max-width: 420px; }
+  flex-direction: column; gap: 8px; z-index: 50; max-width: 420px;
+  /* Text only: clicks fall through to the photo, so a toast never
+     swallows a GCP click on a marker underneath it. */
+  pointer-events: none; }
 .toast {
   padding: 10px 14px; border-radius: var(--radius); font-size: 13px;
   background: var(--panel2); border: 1px solid var(--border);

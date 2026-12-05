@@ -42,9 +42,9 @@ class ModelSpec:
 
 
 MODEL_REGISTRY: dict[str, ModelSpec] = {
-    "final7": ModelSpec(
-        key="final7",
-        display_name="final7 — UNet EfficientNet-B3 (production)",
+    "model7": ModelSpec(
+        key="model7",
+        display_name="model7 — UNet EfficientNet-B3 (production)",
         family="smp-unet",
         weights_path=DEFAULT_MODEL_PATH,
         encoder="efficientnet-b3",

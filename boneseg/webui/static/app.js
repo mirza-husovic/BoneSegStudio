@@ -102,7 +102,7 @@ const SKEL_COLOR = "#ff4040";
  * centerlines, everywhere else on the mask. The brush always edits the mask. */
 function activeLayer(tool = S.tool) {
   if (tool === "pen") return "skel";
-  if ((tool === "eraser" || tool === "select") &&
+  if ((tool === "eraser" || tool === "select" || tool === "keep") &&
       (S.mode === "skeleton" || S.mode === "clean")) return "skel";
   return "mask";
 }
@@ -113,7 +113,7 @@ function layerCtx(layer) { return layer === "skel" ? S.skelCtx : S.maskCtx; }
  * paints raster like the brush. */
 function vectorToolActive() {
   return S.tool === "pen" || S.tool === "node" ||
-         (S.tool === "eraser" && activeLayer() === "skel");
+         ((S.tool === "eraser" || S.tool === "keep") && activeLayer() === "skel");
 }
 /* ``rect`` (image coords) limits the overlay tint rebuild to the part that
  * actually changed — repainting the whole 12 MP tint on every brush segment
@@ -359,6 +359,25 @@ function draw() {
     ctx.setLineDash([6 / k, 4 / k]);
     ctx.strokeRect(Math.min(m.x0, m.x1), Math.min(m.y0, m.y1),
                    Math.abs(m.x1 - m.x0), Math.abs(m.y1 - m.y0));
+    ctx.restore();
+  }
+
+  // Keep-area rectangle while dragging (everything outside it will go).
+  if (S.keepRect) {
+    const m = S.keepRect;
+    const rx = Math.min(m.x0, m.x1), ry = Math.min(m.y0, m.y1);
+    const rw = Math.abs(m.x1 - m.x0), rh = Math.abs(m.y1 - m.y0);
+    ctx.save();
+    // Dim the part that will be deleted.
+    ctx.fillStyle = "rgba(0,0,0,0.45)";
+    ctx.beginPath();
+    ctx.rect(...fullRect());
+    ctx.rect(rx, ry, rw, rh);
+    ctx.fill("evenodd");
+    ctx.strokeStyle = "#3dff8a";
+    ctx.lineWidth = 1.5 / k;
+    ctx.setLineDash([6 / k, 4 / k]);
+    ctx.strokeRect(rx, ry, rw, rh);
     ctx.restore();
   }
 
@@ -1081,6 +1100,102 @@ function deleteMarkedNodes() {
         " — “Apply edits” saves this.", "ok", 3500);
 }
 
+/* --- keep area: delete everything OUTSIDE a dragged rectangle ---------- */
+/* Clip segment a→b to the rectangle (Liang–Barsky). Returns [p, q] or null. */
+function clipSegToRect(a, b, x0, y0, x1, y1) {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  let t0 = 0, t1 = 1;
+  const P = [-dx, dx, -dy, dy];
+  const Q = [a[0] - x0, x1 - a[0], a[1] - y0, y1 - a[1]];
+  for (let i = 0; i < 4; i++) {
+    if (P[i] === 0) { if (Q[i] < 0) return null; continue; }
+    const t = Q[i] / P[i];
+    if (P[i] < 0) { if (t > t1) return null; if (t > t0) t0 = t; }
+    else { if (t < t0) return null; if (t < t1) t1 = t; }
+  }
+  const at = (t) => (t === 0 ? a.slice() : t === 1 ? b.slice()
+                     : [a[0] + dx * t, a[1] + dy * t]);
+  return [at(t0), at(t1), t0 === 0, t1 === 1];
+}
+
+/* Keep only the centerline parts inside the rectangle. A line that crosses
+ * the edge is cut exactly at it; geometry inside stays bit-for-bit as it was. */
+function keepVectorsInRect(x0, y0, x1, y1) {
+  const inside = ([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
+  const out = [];
+  let removed = 0, cut = 0;
+  for (const line of S.vectors || []) {
+    if (line.every(inside)) { out.push(line); continue; }
+    const pieces = [];
+    let cur = [];
+    const flush = () => { if (cur.length >= 2) pieces.push(cur); cur = []; };
+    if (line.length === 1) { removed++; continue; }
+    for (let i = 0; i < line.length - 1; i++) {
+      const c = clipSegToRect(line[i], line[i + 1], x0, y0, x1, y1);
+      if (!c) { flush(); continue; }
+      const [p, q, startIn, endIn] = c;
+      if (!startIn || !cur.length) { flush(); cur = [p]; }
+      cur.push(q);
+      if (!endIn) flush();
+    }
+    flush();
+    if (pieces.length) { out.push(...pieces); cut++; } else removed++;
+  }
+  S.vectors = out;
+  return { removed, cut };
+}
+
+function keepFinish() {
+  const m = S.keepRect;
+  S.keepRect = null;
+  if (!m) return;
+  const x0 = Math.min(m.x0, m.x1), x1 = Math.max(m.x0, m.x1);
+  const y0 = Math.min(m.y0, m.y1), y1 = Math.max(m.y0, m.y1);
+  // A click (no real rectangle) must never wipe the drawing.
+  if (x1 - x0 < 4 / S.view.k || y1 - y0 < 4 / S.view.k) {
+    toast("Drag a rectangle around the part you want to KEEP.", "", 3500);
+    requestDraw();
+    return;
+  }
+  clearSelection();
+  if (activeLayer("keep") === "skel") {
+    if (!S.vectors || !S.vectors.length) { toast("No centerlines yet."); return; }
+    snapshotVectors();
+    const { removed, cut } = keepVectorsInRect(x0, y0, x1, y1);
+    if (!removed && !cut) {
+      S.vecHistory.pop();
+      toast("Nothing outside the rectangle — nothing deleted.", "", 3500);
+      requestDraw();
+      return;
+    }
+    rebuildVectorPaths();
+    S.nodeSel = null; S.nodeMulti = [];
+    markVecDirty();
+    toast(`Kept the area: deleted ${removed} line(s) outside, cut ${cut} at the edge — ` +
+          "Ctrl+Z undoes, “Apply edits” saves.", "ok", 5000);
+  } else {
+    if (!S.hasMask) { toast("Run inference first — there is no mask yet."); return; }
+    const W = S.mask.width, H = S.mask.height;
+    const before = S.maskCtx.getImageData(0, 0, W, H);
+    const rx0 = Math.max(0, Math.floor(x0)), ry0 = Math.max(0, Math.floor(y0));
+    const rx1 = Math.min(W, Math.ceil(x1)), ry1 = Math.min(H, Math.ceil(y1));
+    const c = S.maskCtx;
+    c.save();
+    c.beginPath();
+    c.rect(0, 0, W, H);
+    c.rect(rx0, ry0, Math.max(0, rx1 - rx0), Math.max(0, ry1 - ry0));
+    c.clip("evenodd");
+    c.clearRect(0, 0, W, H);
+    c.restore();
+    pushHistory({ x: 0, y: 0, w: W, h: H }, before, "mask");
+    markLayerDirty("mask");
+    toast("Kept the area: mask outside the rectangle deleted — Ctrl+Z undoes, " +
+          "“Apply edits” saves.", "ok", 5000);
+  }
+  updateEditButtons();
+  requestDraw();
+}
+
 function nodeDragTo(ix, iy) {
   const sel = S.nodeSel;
   if (!sel || sel.vi < 0) return;
@@ -1405,6 +1520,9 @@ canvas.addEventListener("pointerdown", (e) => {
     requestDraw();
   } else if (S.tool === "select") {
     selectComponentAt(p.x, p.y);
+  } else if (S.tool === "keep") {
+    if (!S.result) { toast("Run inference first."); return; }
+    S.keepRect = { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
   } else if (S.tool === "gcp") {
     gcpAddPoint(p.x, p.y);
   } else if (S.tool === "sam") {
@@ -1445,6 +1563,10 @@ canvas.addEventListener("pointermove", (e) => {
     const p = toImage(e.offsetX, e.offsetY);
     S.nodeMarquee.x1 = p.x; S.nodeMarquee.y1 = p.y;
   }
+  if (S.keepRect) {
+    const p = toImage(e.offsetX, e.offsetY);
+    S.keepRect.x1 = p.x; S.keepRect.y1 = p.y;
+  }
   if (S.samDragStart) {
     const p = toImage(e.offsetX, e.offsetY);
     S.samBoxLive = { x0: S.samDragStart.x, y0: S.samDragStart.y, x1: p.x, y1: p.y };
@@ -1463,6 +1585,7 @@ function endPointer(e) {
   }
   if (S.nodeDrag) nodeDragEnd();
   if (S.nodeMarquee) marqueeFinish();
+  if (S.keepRect) keepFinish();
   if (S.samDragStart) samFinishDrag(e);
   requestDraw();
   maybeSwitchEditView();   // a pan may have moved off the loaded window
@@ -1516,6 +1639,7 @@ window.addEventListener("keydown", (e) => {
     case "n": case "N": setTool("node"); break;
     case "h": case "H": case "v": case "V": setTool("pan"); break;
     case "s": case "S": setTool("select"); break;
+    case "k": case "K": setTool("keep"); break;
     case "g": case "G": setTool("gcp"); break;
     case "m": case "M": setTool("sam"); break;
     case "f": case "F": fitAll(); break;
@@ -1575,6 +1699,7 @@ const SIZE_KEYS = { brush: "brushSize", eraser: "eraserSize" };
 function setTool(tool) {
   if (S.vecPen && tool !== "pen") finishVecPen(true);   // commit a dangling line
   if (tool !== "node") { S.nodeSel = null; S.nodeMulti = []; S.nodeMarquee = null; }
+  if (tool !== "keep") S.keepRect = null;
   if (tool !== "sam" && S.tool === "sam") samClear();   // drop a dangling prompt session
   S.tool = tool;
   $$("#tools .tbtn").forEach((b) => b.classList.toggle("active", b.dataset.tool === tool));
@@ -1829,7 +1954,7 @@ const VIEW_MIN = 3072;           // never load a window barely bigger than the v
 function maybeSwitchEditView() {
   if (!S.photo || !S.image || S.viewBusy || S.busy) return;
   // Not while a gesture is in progress — the swap rebuilds the canvases.
-  if (S.stroke || S.pan || S.nodeDrag || S.nodeMarquee || S.vecErase || S.vecPen) return;
+  if (S.stroke || S.pan || S.nodeDrag || S.nodeMarquee || S.keepRect || S.vecErase || S.vecPen) return;
   const windowed = S.edit.full_width < S.image.width || S.edit.full_height < S.image.height;
   // Hysteresis: hand over the full-res window at native detail, take it back
   // as soon as the user zooms out below it — a window covers only part of the
@@ -2007,7 +2132,21 @@ $("#applysettings").addEventListener("click", async () => {
   }
 });
 
+/* A rebuild on a big grave takes several seconds: say so on the button
+   itself, where the user is looking, until the server answers. */
 $("#applyedits").addEventListener("click", async () => {
+  const btn = $("#applyedits");
+  if (btn.dataset.working) return;
+  btn.dataset.working = "1";
+  const label = btn.textContent;
+  btn.textContent = "⏳ Applying…";
+  try { await applyEdits(); } finally {
+    btn.textContent = label;
+    delete btn.dataset.working;
+  }
+});
+
+async function applyEdits() {
   if (S.vecDirty) { await applyVectorEdits(); return; }
   if (!S.dirty || !S.result) return;
   setBusy(true);
@@ -2050,7 +2189,7 @@ $("#applyedits").addEventListener("click", async () => {
   } finally {
     setBusy(false);
   }
-});
+}
 
 /* ------------------------------------------------------------------ */
 /* Job polling                                                          */
@@ -2096,14 +2235,12 @@ $("#exportbtn").addEventListener("click", async () => {
     const res = await apiPost("/api/export", {
       choices,
       out_dir: $("#outdir").value,
-      append_master: $("#mastercb").checked,
       opacity: S.opacity,
       plate_site: $("#sitename").value,
     });
     const st = $("#exportstatus");
     st.innerHTML = `Exported <b>${res.files.length}</b> file(s) to <code>${res.target}</code> ` +
       `<a href="#" id="revealout">open folder</a>` +
-      (res.master ? `<br>Master updated: <code>${res.master}</code>` : "") +
       (res.note ? `<br>⚠ ${res.note}` : "");
     if (res.note) toast(res.note, "error", 9000);
     $("#revealout").addEventListener("click", (e) => {
@@ -2219,8 +2356,11 @@ function applyCrsGuess(guess) {
   $("#gcpepsg").value = String(guess.epsg);
   $("#gcpswap").checked = !!guess.swap;
   if (guess.confidence === "high") {
+    const utm = guess.candidates.some((c) => c.epsg >= 32601 && c.epsg <= 32760);
     hint.textContent = `🌍 Auto-detected: EPSG:${guess.epsg} (${guess.name})` +
-      (guess.swap ? ", E/N swapped" : "") + " — change above if wrong.";
+      (guess.swap ? ", E/N swapped" : "") + " — change above if wrong." +
+      (utm && !(guess.epsg >= 32601 && guess.epsg <= 32760)
+        ? " (UTM would also fit these numbers — only if the receiver was set to UTM.)" : "");
     hint.className = "hint ok";
   } else {
     const alts = guess.candidates
@@ -2264,11 +2404,14 @@ $("#gcpdrop").addEventListener("drop", (e) => {
 function gcpQueueInfo() {
   const pool = currentGcpPool();
   const auto = $("#gcpauto").checked && pool.length >= 3;
-  $("#gcpqueue").textContent = gcpQueue.length
-    ? (auto
-        ? `${pool.length} point(s) in pool — click each on the photo, any order (auto-match on Apply).`
-        : `${gcpQueue.length} point(s) left — next click places “${gcpQueue[0].id || gcpQueue[0].e}”.`)
-    : "";
+  // In auto mode the pool never runs out (clicks are matched on Apply), so
+  // the line stays put — a vanishing line would shift the Apply button.
+  $("#gcpqueue").textContent = auto
+    ? `${pool.length} point(s) in pool, ${gcps.length} clicked — click them on the photo, ` +
+      "any order (auto-match on Apply)."
+    : gcpQueue.length
+      ? `${gcpQueue.length} point(s) left — next click places “${gcpQueue[0].id || gcpQueue[0].e}”.`
+      : "";
 }
 $("#gcpauto").addEventListener("change", gcpQueueInfo);
 $("#gcpcodefilter").addEventListener("input", () => {
@@ -2304,6 +2447,7 @@ $("#gcptablewrap").addEventListener("click", (e) => {
   const b = e.target.closest("button.gcpdel");
   if (!b) return;
   gcps.splice(+b.dataset.i, 1);
+  gcpQueueInfo();
   renderGcpTable();
   requestDraw();
 });
@@ -2382,34 +2526,49 @@ $("#gcpapply").addEventListener("click", async () => {
     updateStats();
     const st = $("#gcpstatus");
     const worst = Math.max(...res.residuals_m);
-    st.className = (worst > 0.15 || res.ambiguous || res.region_warning || res.region_corrected) ? "hint bad" : "hint ok";
+    const persp = res.mode === "homography";
+    const noCheck = res.no_check || (persp && gcps.length === 4);
+    // One result line, then only the checks that need the user — most
+    // important first. Informational notes come last, without ⚠.
+    const warns = [];
+    if (res.region_warning) warns.push(res.region_warning);
+    if (!persp && worst > 0.15) {
+      warns.push("Large residuals — oblique photo (add a 4th/5th point for perspective " +
+                 "correction), or a mistyped digit?");
+    }
+    if (noCheck) {
+      warns.push(`${gcps.length} points fix the ${persp ? "perspective" : "affine"} exactly, ` +
+                 "so the residuals read 0 and check nothing" +
+                 (res.matched ? " (nor can the auto-match pairing be verified)" : "") +
+                 " — click one more point for a real check.");
+    } else if (res.ambiguous) {
+      warns.push("Symmetric point layout — the pairing was chosen by least distortion + click " +
+                 "order. Check it on the map, or click one extra point.");
+    }
+    if (res.auto_swapped) warns.push("E/N were swapped in your points (geodetic Y/X) — corrected automatically.");
+    if (res.region_corrected) {
+      warns.push("The auto-match's orientation guess disagreed with the CRS — the CRS was followed. Check it on the map.");
+    }
+    const notes = [];
+    if (res.matched) notes.push("Points auto-matched — the table shows the pairing.");
+    if (persp) {
+      notes.push("Oblique photo — perspective corrected. Vectors are exact; for the photo in " +
+                 "GIS/CAD use the <b>GeoTIFF photo</b> / DXF export (rectified).");
+    }
+    if (res.world_files.length) {
+      notes.push(`World file written (${res.world_files.join(", ")}) — the photo opens georeferenced in QGIS.`);
+    }
+    st.className = (res.region_warning || worst > 0.15) ? "hint bad" : (warns.length ? "hint warn" : "hint ok");
     st.innerHTML =
-      (res.region_warning ? `⚠⚠ ${res.region_warning}<br>` : "") +
-      (res.region_corrected ? "<br>⚠ The auto-match's click-orientation guess conflicted with the " +
-                              "surveyed CRS (near-symmetric point layout) — E/N were flipped back to " +
-                              "match the CRS. Verify in QGIS." : "") +
-      `Applied (<b>${res.mode === "homography" ? "perspective" : "affine"}</b>) — ` +
+      `Applied (<b>${persp ? "perspective" : "affine"}</b>) — ` +
       `RMS <b>${(res.rms_m * 100).toFixed(1)} cm</b>, per point: ` +
       res.residuals_m.map((r, i) => `#${i + 1} ${(r * 100).toFixed(1)}`).join(", ") + " cm." +
-      (res.matched ? "<br>Points auto-matched — table shows the pairing." : "") +
-      (res.auto_swapped ? "<br>⚠ E/N were SWAPPED in your points — corrected automatically (geodetic Y/X)." : "") +
-      (res.ambiguous ? "<br>⚠ Symmetric point layout — pairing resolved by least distortion + click order. " +
-                       "To be safe: click the points in file order, or click one extra (5th) point. Verify in QGIS." : "") +
-      (res.mode === "homography"
-        ? "<br>Oblique photo detected — perspective corrected. Vectors are exact; " +
-          "for the photo in GIS/CAD use the <b>GeoTIFF photo</b> / DXF export (rectified, no stretching). " +
-          (gcps.length === 4 ? "⚠ 4 points = no redundancy, residuals read 0 — a 5th point gives a real check. " : "")
-        : "") +
-      (res.mode !== "homography" && worst > 0.15
-        ? "<br>⚠ Large residuals — oblique photo (add a 4th/5th point for perspective correction), or a mistyped digit?"
-        : "") +
-      (res.world_files.length
-        ? `<br>World file written (${res.world_files.join(", ")}) — the photo now opens georeferenced in QGIS.`
-        : "");
+      warns.map((w) => `<br>⚠ ${w}`).join("") +
+      notes.map((n) => `<br>${n}`).join("");
     if (res.region_warning) {
       toast(`⚠ ${res.region_warning}`, "error", 15000);
-    } else if (res.region_corrected) {
-      toast("⚠ Auto-match's orientation guess conflicted with the CRS — E/N flipped back automatically. Verify in QGIS.", "error", 12000);
+    } else if (warns.length) {
+      toast("Georeferenced — but see the ⚠ notes in the GCP panel.", "", 9000);
     } else {
       toast(`Georeferenced — RMS ${(res.rms_m * 100).toFixed(1)} cm. Exports are now in real coordinates.`, "ok", 8000);
     }
@@ -2511,7 +2670,6 @@ $("#batchrun").addEventListener("click", async () => {
       use_tta: $("#ttacb").checked,
       ...ppSettings(),
       choices,
-      append_master: $("#batchmaster").checked,
       opacity: S.opacity,
       plate_site: $("#sitename").value,
     });

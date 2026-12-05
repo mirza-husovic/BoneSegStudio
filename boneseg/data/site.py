@@ -72,8 +72,10 @@ GEOREF_MIN = 10_000.0
 # georeferencing mistake (wrong points, wrong EPSG, wrong site).
 MAX_SPREAD_M = 2_000.0
 MAX_PHOTOS = 600
-# Display-only line simplification (metres).
-DISPLAY_TOL_M = 0.002
+# Display-only line simplification (metres). 2 mm turned the curved bone
+# lines into visible polygons (a skull edge of r≈4 cm became ~10 chords);
+# 0.5 mm stays under a screen pixel even at the map's max zoom.
+DISPLAY_TOL_M = 0.0005
 # Long side of the photo tiles drawn on the map.
 PHOTO_TILE_DIM = 2048
 SKIP_DIRS = {"__pycache__", ".git", "node_modules"}
@@ -178,8 +180,12 @@ def _to_crs_matrix(hw: np.ndarray, w: int, h: int, src: str | None,
     grid = np.column_stack([gx.ravel(), gy.ravel()])
     world = _apply_h(hw, grid)
     xs, ys = _transform_xy(src, dst, world[:, 0], world[:, 1])
-    out, _ = cv2.findHomography(grid, np.column_stack([xs, ys]), 0)
-    return out
+    # Fit around the footprint's centre: on raw Web Mercator numbers
+    # (~1e6 m) findHomography lost ~20 cm, so the photo sat off its lines.
+    dst_pts = np.column_stack([xs, ys])
+    c = dst_pts.mean(axis=0)
+    out, _ = cv2.findHomography(grid, dst_pts - c, 0)
+    return np.array([[1, 0, c[0]], [0, 1, c[1]], [0, 0, 1.0]]) @ out
 
 
 # --------------------------------------------------------------------------- #
@@ -215,7 +221,8 @@ def index_exports(root: Path | None, max_depth: int = 4) -> dict[str, dict]:
     When the same grave was exported to several folders the newest export
     wins (a re-export after fixing the georeference replaces the old one).
     A DXF counts only as ``<stem>/<stem>.dxf`` or next to that grave's
-    GeoJSON, so site-wide DXFs (master.dxf, site plans) are not graves."""
+    GeoJSON, so site-wide DXFs (site plans, master.dxf from older
+    versions) are not graves."""
     found: dict[str, dict] = {}
     if root is None or not Path(root).is_dir():
         return found
@@ -949,6 +956,14 @@ def _write_dxf(recs: list[dict], out: Path, want_rings: bool, want_lines: bool) 
             for line in r["lines"]:
                 if len(line) >= 2:
                     msp.add_lwpolyline(line, close=False, dxfattribs={"layer": lc})
+    # Without an initial view CAD opens at 0,0 — a blank screen for a plan
+    # sitting at E 305789 / N 4985076.
+    pts = np.asarray([q[:2] for r in recs for pl in r["rings"] + r["lines"]
+                      + ([r["footprint"]] if r["footprint"] else []) for q in pl], dtype=float)
+    if len(pts):
+        (ex0, ey0), (ex1, ey1) = pts.min(axis=0), pts.max(axis=0)
+        doc.set_modelspace_vport(height=max(ey1 - ey0, (ex1 - ex0) * 0.6, 1.0) * 1.1,
+                                 center=((ex0 + ex1) / 2, (ey0 + ey1) / 2))
     doc.saveas(str(out))
     return out
 

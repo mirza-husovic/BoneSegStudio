@@ -378,7 +378,6 @@ def _export_from(payload: dict) -> ExportSettings:
         save_svg="svg" in choices,
         save_plate="plate" in choices,
         save_geotiff="geotiff" in choices,
-        append_master=bool(payload.get("append_master", False)),
         plate_site=str(payload.get("plate_site", "")).strip(),
         plate_note=str(payload.get("plate_note", "")).strip(),
     )
@@ -1006,7 +1005,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
             exp = _export_from(payload)
             if not any([exp.save_mask, exp.save_overlay, exp.save_skeleton,
                         exp.save_geojson, exp.save_dxf, exp.save_svg,
-                        exp.save_plate, exp.save_geotiff, exp.append_master]):
+                        exp.save_plate, exp.save_geotiff]):
                 raise HTTPException(400, "Select at least one export format.")
             display = DisplaySettings(overlay_opacity=float(payload.get("opacity", 0.55)))
             target = Path(exp.output_dir) / state.result.source_path.stem
@@ -1014,8 +1013,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                 written = state.pipeline.export(state.result, exp, display, out_dir=target)
             except ValueError as exc:
                 raise HTTPException(400, str(exc))
-            resp = {"files": [str(p) for p in written], "target": str(target),
-                    "master": str(Path(exp.output_dir) / "master.dxf") if exp.append_master else None}
+            resp = {"files": [str(p) for p in written], "target": str(target)}
             if exp.save_geotiff and state.result.georef is None:
                 resp["note"] = ("GeoTIFF photo skipped — the image has no "
                                 "georeference yet (use the GCP tool, key G).")
@@ -1356,6 +1354,14 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                             pass  # keep the original fit; the warning stands
                 if warn:
                     extras["region_warning"] = warn
+
+            # The auto-match's mirror swap and the CRS flip-back undo each
+            # other: the points were right as given, so neither is news.
+            if extras.get("auto_swapped") and extras.get("region_corrected"):
+                extras.pop("auto_swapped")
+                extras.pop("region_corrected")
+            # 3 points fix an affine exactly (residuals read 0): no check.
+            extras["no_check"] = len(gcps) == 3
 
             state.georef = georef2
             _rewire(georef2)

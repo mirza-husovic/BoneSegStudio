@@ -221,8 +221,11 @@
     const g = it.g;
     if (!g.georeferenced) return;
     const c = it.color;
-    if ((g.rings || []).length) it.rings = L.polyline(g.rings, { color: c, weight: 1.6, opacity: 0.95, interactive: false });
-    if ((g.lines || []).length) it.lines = L.polyline(g.lines, { color: c, weight: 1.1, opacity: 0.9, interactive: false });
+    // smoothFactor: Leaflet's own per-zoom simplification (default 1 px)
+    // would re-cut the curves the server already thinned for display.
+    const sf = 0.25;
+    if ((g.rings || []).length) it.rings = L.polyline(g.rings, { color: c, weight: 1.6, opacity: 0.95, interactive: false, smoothFactor: sf });
+    if ((g.lines || []).length) it.lines = L.polyline(g.lines, { color: c, weight: 1.1, opacity: 0.9, interactive: false, smoothFactor: sf });
     const shape = g.footprint || hullOf(g);
     if (shape) {
       it.frame = L.polygon(shape, { color: c, weight: g.current ? 2.5 : 1, opacity: 0.85,

@@ -779,8 +779,8 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                     state.cl_add = None
                     state.cl_remove = None
                     state.mask_added = None
-                    # Crtač outlines are the drawing itself: edits keep them verbatim.
-                    state.vectors_locked = "crtac" in result.stats
+                    # Combo-model outlines are the drawing itself: edits keep them verbatim.
+                    state.vectors_locked = "combo" in result.stats
                     state.pp_applied = pp
                 state.job.update(status="done", progress=1.0, message="Done")
             except Cancelled:
@@ -812,7 +812,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
             state.cl_add = None
             state.cl_remove = None
             state.mask_added = None
-            state.vectors_locked = "crtac" in state.result.stats
+            state.vectors_locked = "combo" in state.result.stats
             state.pp_applied = pp
             return state.result_summary()
         finally:

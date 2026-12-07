@@ -196,9 +196,9 @@ class BonePipeline:
         if settings.split_wide:
             from boneseg.postprocessing.cleanup import split_wide_bands
             mask = split_wide_bands(mask, factor=settings.split_wide_factor)
-        crt = getattr(self.engine, "last_crtac", None)
+        crt = getattr(self.engine, "last_combo", None)
         if crt is not None and crt["prob"] is prob:
-            return self._assemble_crtac(source_path, image, georef, prob, mask, settings, crt,
+            return self._assemble_combo(source_path, image, georef, prob, mask, settings, crt,
                                         inference_seconds, t0)
         return self._assemble(
             source_path, image, georef, prob, mask, settings, inference_seconds, time.time() - t0
@@ -447,9 +447,9 @@ class BonePipeline:
         )
         return result
 
-    def _assemble_crtac(self, source_path, image, georef, prob, mask, settings, crt,
+    def _assemble_combo(self, source_path, image, georef, prob, mask, settings, crt,
                         inference_seconds, t0) -> PipelineResult:
-        """Crtač engine: its outlines ARE the drawing (one closed line per bone), so they
+        """Combo engine: its outlines ARE the drawing (one closed line per bone), so they
         become the centerlines verbatim instead of being re-derived from the mask —
         a medial axis would fuse touching bones into one line. Uncertain outlines
         (probably stone) join when the threshold is at or below their value."""
@@ -477,8 +477,8 @@ class BonePipeline:
             inference_seconds=inference_seconds,
             postprocess_seconds=time.time() - t0,
         )
-        result.stats["crtac"] = dict(objects=crt["objects"], bones=crt["bones"], uncertain=crt["uncertain"])
-        logger.info("Crtač result: %d outlines (threshold %.2f)", len(polylines_px), cut)
+        result.stats["combo"] = dict(objects=crt["objects"], bones=crt["bones"], uncertain=crt["uncertain"])
+        logger.info("Combo result: %d outlines (threshold %.2f)", len(polylines_px), cut)
         return result
 
     def process(

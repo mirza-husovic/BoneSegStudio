@@ -168,8 +168,8 @@ class InferenceEngine:
         """Switch to another registered model (reload on next predict)."""
         if model_key != self._model_key:
             logger.info("Switching model: %s -> %s", self._model_key, model_key)
-            if self.spec.family == "crtac":
-                from boneseg.inference.crtac import unload_sam3
+            if self.spec.family == "combo":
+                from boneseg.inference.combo import unload_sam3
                 unload_sam3()
             self._model_key = model_key
             self._model = None
@@ -184,17 +184,17 @@ class InferenceEngine:
         """Run sliding-window inference; returns float32 probability map."""
         self.load()
         assert self._model is not None
-        if self.spec.family == "crtac":
-            from boneseg.inference.crtac import predict_crtac
+        if self.spec.family == "combo":
+            from boneseg.inference.combo import predict_combo
 
             def unet(model, img, cb):
                 return predict_full(model, img, patch=settings.patch, stride=settings.stride,
                                     device=self.device, use_amp=settings.use_amp, tta=False,
                                     batch_size=settings.batch_size, progress_cb=cb)
 
-            prob, info = predict_crtac(img_rgb, self._model, self.device, unet, progress_cb)
+            prob, info = predict_combo(img_rgb, self._model, self.device, unet, progress_cb)
             # The pipeline takes the outlines from here, matched by the prob map's identity.
-            self.last_crtac = dict(prob=prob, **info)
+            self.last_combo = dict(prob=prob, **info)
             return prob
         return predict_full(
             self._model,

@@ -1,6 +1,6 @@
-"""Crtač engine: fine-tuned SAM 3 finds each bone as its own object, model7 places its edge.
+"""Combo engine: fine-tuned SAM 3 finds each bone as its own object, model7 places its edge.
 
-Pipeline (identical to the standalone Crtač v4 that was evaluated on the FINAL7 test graves):
+Pipeline (identical to the standalone prototype ("Crtač v4") that was evaluated on the FINAL7 test graves):
 
 1. The photo is resized to a 2048 px working copy.
 2. SAM 3, fine-tuned on bone outlines (test AP50 0.456 vs 0.354 zero-shot), runs on
@@ -18,7 +18,7 @@ rendered as thin strokes into a probability-like map (bones 1.0, uncertain 0.45)
 becomes the mask: at the default threshold 0.5 only the bones are drawn, lowering it
 to 0.45 or below brings the uncertain outlines in.
 
-SAM 3 is Meta's model under the SAM License (see models/crtac/README.md).
+SAM 3 is Meta's model under the SAM License (see models/combo/README.md).
 """
 
 from __future__ import annotations
@@ -40,8 +40,8 @@ from boneseg.logging_setup import get_logger
 logger = get_logger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-DELTA_PATH = Path(os.environ.get("BONESEG_CRTAC_DELTA",
-                                 str(PROJECT_ROOT / "models" / "crtac" / "sam3_kosti_best.pt")))
+DELTA_PATH = Path(os.environ.get("BONESEG_COMBO_DELTA",
+                                 str(PROJECT_ROOT / "models" / "combo" / "sam3_kosti_best.pt")))
 SAM3_ID = "facebook/sam3"
 
 WORK = 2048            # working resolution (long side) for SAM 3 and the outline geometry
@@ -66,7 +66,7 @@ def _load_sam3(device: torch.device):
     from transformers import Sam3Model, Sam3Processor
 
     if not DELTA_PATH.exists():
-        raise FileNotFoundError(f"Crtač weights not found: {DELTA_PATH}")
+        raise FileNotFoundError(f"Combo-model weights not found: {DELTA_PATH}")
     proc = Sam3Processor.from_pretrained(SAM3_ID)
     m = Sam3Model.from_pretrained(SAM3_ID, torch_dtype=torch.float16)
     ck = torch.load(str(DELTA_PATH), map_location="cpu", weights_only=False)
@@ -87,7 +87,7 @@ def _load_sam3(device: torch.device):
 def get_sam3(device: torch.device):
     global _SAM
     if _SAM is None:
-        logger.info("Loading SAM 3 (Crtač) from %s …", DELTA_PATH)
+        logger.info("Loading SAM 3 (combo model) from %s …", DELTA_PATH)
         _SAM = _load_sam3(device)
     return _SAM
 
@@ -354,7 +354,7 @@ def _bone_outlines(blab, prob, valid):
 
 
 # --------------------------------------------------------------------------- main
-def predict_crtac(
+def predict_combo(
     img_rgb: np.ndarray,
     unet: torch.nn.Module,
     device: torch.device,
@@ -364,7 +364,7 @@ def predict_crtac(
     """Full-resolution RGB uint8 -> (stroke map float32 like a probability map, info).
 
     ``predict_unet(model, img, progress_cb)`` runs model7 at full resolution (no TTA,
-    the setting the Crtač was evaluated with)."""
+    the setting the combo model was evaluated with)."""
     from skimage.segmentation import expand_labels
 
     def sub(a, b):
@@ -415,5 +415,5 @@ def predict_crtac(
     if progress_cb:
         progress_cb(1.0)
     info = dict(objects=int(lab.max()), bones=len(layers["bones"]), uncertain=len(layers["uncertain"]), lines=lines)
-    logger.info("Crtač: %d SAM 3 objects -> %d bone outlines, %d uncertain", info["objects"], info["bones"], info["uncertain"])
+    logger.info("Combo: %d SAM 3 objects -> %d bone outlines, %d uncertain", info["objects"], info["bones"], info["uncertain"])
     return out, info

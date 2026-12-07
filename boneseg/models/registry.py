@@ -57,6 +57,21 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
             "positional tolerance and 0.86 with 5 px."
         ),
     ),
+    "crtac": ModelSpec(
+        key="crtac",
+        display_name="Crtač — SAM 3 + model7 (closed outline per bone)",
+        family="crtac",
+        weights_path=Path(__file__).resolve().parent.parent.parent / "models" / "crtac" / "sam3_kosti_best.pt",
+        description=(
+            "Two models together. SAM 3 (Meta), fine-tuned on bone outlines, finds every "
+            "bone as its own object, so each bone gets one closed outline and touching "
+            "bones stay apart; model7 then pins the outline to the exact bone edge. "
+            "Misses some small bones (ribs, vertebrae, hands, feet). Needs a GPU "
+            "(~2 GB) and the SAM 3 base weights from Hugging Face; first run loads "
+            "SAM 3 for ~45 s, then ~15-20 s per grave. Outlines model7 rates as "
+            "stone appear when the threshold is lowered below 0.45."
+        ),
+    ),
 }
 
 
@@ -89,8 +104,15 @@ def _build_smp_unet(spec: ModelSpec, device: torch.device) -> torch.nn.Module:
     return model
 
 
+def _build_crtac(spec: ModelSpec, device: torch.device) -> torch.nn.Module:
+    """The Crtač engine's own network is model7 (edge placement); SAM 3 is loaded
+    separately by boneseg.inference.crtac and kept resident between images."""
+    return _build_smp_unet(MODEL_REGISTRY["model7"], device)
+
+
 _BUILDERS: dict[str, Callable[[ModelSpec, torch.device], torch.nn.Module]] = {
     "smp-unet": _build_smp_unet,
+    "crtac": _build_crtac,
     # Future: "yolo": _build_yolo, "sam2": _build_sam2, ...
 }
 

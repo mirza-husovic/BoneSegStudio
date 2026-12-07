@@ -196,6 +196,10 @@ class BonePipeline:
         if settings.split_wide:
             from boneseg.postprocessing.cleanup import split_wide_bands
             mask = split_wide_bands(mask, factor=settings.split_wide_factor)
+        crt = getattr(self.engine, "last_crtac", None)
+        if crt is not None and crt["prob"] is prob:
+            return self._assemble_crtac(source_path, image, georef, prob, mask, settings, crt,
+                                        inference_seconds, t0)
         return self._assemble(
             source_path, image, georef, prob, mask, settings, inference_seconds, time.time() - t0
         )
@@ -441,6 +445,40 @@ class BonePipeline:
             postprocess_seconds, result.n_components, len(polylines_out),
             result.fg_fraction * 100,
         )
+        return result
+
+    def _assemble_crtac(self, source_path, image, georef, prob, mask, settings, crt,
+                        inference_seconds, t0) -> PipelineResult:
+        """Crtač engine: its outlines ARE the drawing (one closed line per bone), so they
+        become the centerlines verbatim instead of being re-derived from the mask —
+        a medial axis would fuse touching bones into one line. Uncertain outlines
+        (probably stone) join when the threshold is at or below their value."""
+        cut = settings.adaptive_floor if settings.threshold_mode == "adaptive" else settings.threshold
+        polylines_px = []
+        for p, closed, val in crt["lines"]:
+            if val < cut:
+                continue
+            line = [(float(x), float(y)) for x, y in p]
+            if closed:
+                line.append(line[0])
+            polylines_px.append(line)
+        result = PipelineResult(
+            source_path=Path(source_path),
+            image=image,
+            georef=georef,
+            prob=prob,
+            mask=mask,
+            skeleton=rasterize_polylines(polylines_px, mask.shape),
+            polylines_px=polylines_px,
+            polylines_out=polylines_px_to_output(polylines_px, georef),
+            rings_out=None,
+            n_components=len(polylines_px),     # one outline per bone (touching strokes would undercount)
+            fg_pixels=int(mask.sum()),
+            inference_seconds=inference_seconds,
+            postprocess_seconds=time.time() - t0,
+        )
+        result.stats["crtac"] = dict(objects=crt["objects"], bones=crt["bones"], uncertain=crt["uncertain"])
+        logger.info("Crtač result: %d outlines (threshold %.2f)", len(polylines_px), cut)
         return result
 
     def process(

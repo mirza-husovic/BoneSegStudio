@@ -362,6 +362,7 @@ def _pp_from(payload: dict) -> PostprocessSettings:
         threshold_mode=mode,
         adaptive_floor=float(payload.get("adaptive_floor", d.adaptive_floor)),
         erode_px=int(payload.get("erode_px", d.erode_px)),
+        split_wide=bool(payload.get("split_wide", d.split_wide)),
     )
 
 
@@ -485,6 +486,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                 "adaptive": d.threshold_mode == "adaptive",
                 "adaptive_floor": d.adaptive_floor,
                 "erode_px": d.erode_px,
+                "split_wide": d.split_wide,
                 "opacity": disp.overlay_opacity,
                 "use_tta": config.inference.use_tta,
                 "out_dir": str(OUTPUTS_DIR),
@@ -777,7 +779,8 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                     state.cl_add = None
                     state.cl_remove = None
                     state.mask_added = None
-                    state.vectors_locked = False
+                    # Combo-model outlines are the drawing itself: edits keep them verbatim.
+                    state.vectors_locked = "combo" in result.stats
                     state.pp_applied = pp
                 state.job.update(status="done", progress=1.0, message="Done")
             except Cancelled:
@@ -809,7 +812,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
             state.cl_add = None
             state.cl_remove = None
             state.mask_added = None
-            state.vectors_locked = False
+            state.vectors_locked = "combo" in state.result.stats
             state.pp_applied = pp
             return state.result_summary()
         finally:

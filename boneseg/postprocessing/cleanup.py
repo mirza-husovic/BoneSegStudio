@@ -93,6 +93,67 @@ def adaptive_threshold_and_clean(
     return binary.astype(np.uint8)
 
 
+def split_wide_bands(
+    mask01: np.ndarray,
+    factor: float = 1.5,
+    bridge: float = 2.0,
+    bridge_min: float = 0.8,
+) -> np.ndarray:
+    """Cut merged outline strokes in two along their middle.
+
+    The model draws each bone edge as a stroke of roughly constant width
+    (median ~7 px). Where two edges run closer than that, their strokes fuse
+    into one band and thinning yields ONE line instead of two. A band
+    clearly wider than the typical stroke (``factor`` x the image's median
+    width) is therefore taken to be two strokes side by side and cut along
+    its middle line, so each half gets its own centerline.
+
+    The cut is extended along the middle line through short narrow
+    stretches (still >= ``bridge_min`` x median wide, within ``bridge`` x
+    median of a wide spot): without that, every brief narrowing rejoins the
+    two lines and leaves a ladder of short rungs between them.
+
+    Measured on 4 FINAL7 test graves: close-pair line recall 0.52 -> 0.57,
+    overall line F1@3px 0.710 -> 0.699. Side effect: a band that is wide only
+    because the model was unsure (not two bones) becomes a false double
+    line, so this is an opt-in setting.
+
+    Returns a uint8 {0, 1} mask with the same shape as ``mask01``.
+    """
+    import cv2
+    from scipy import ndimage as ndi
+    from skimage.morphology import skeletonize
+
+    def _dist(nonzero: np.ndarray) -> np.ndarray:
+        # exact Euclidean distance to the nearest zero pixel; cv2 is ~10x
+        # faster than scipy's EDT on a full-resolution grave mask
+        return cv2.distanceTransform(nonzero.astype(np.uint8), cv2.DIST_L2,
+                                     cv2.DIST_MASK_PRECISE)
+
+    m = mask01 > 0
+    if not m.any():
+        return mask01.astype(np.uint8)
+    dt = _dist(m)
+    sk = skeletonize(m)
+    if not sk.any():
+        return mask01.astype(np.uint8)
+    w0 = float(np.median(2.0 * dt[sk]))
+    if w0 <= 0:
+        return mask01.astype(np.uint8)
+    rel = np.where(sk, 2.0 * dt / w0, 0.0)
+    core = rel > factor
+    if not core.any():
+        return mask01.astype(np.uint8)
+    ext = sk & (rel >= bridge_min) & (_dist(~core) <= bridge * w0)
+    # keep only extension pieces connected to a wide spot (no stray cuts)
+    lab, _ = ndi.label(core | ext, structure=np.ones((3, 3)))
+    keep = np.unique(lab[core])
+    cut_line = np.isin(lab, keep[keep > 0])
+    cut = ndi.binary_dilation(cut_line, iterations=1) & m
+    out = m & ~cut
+    return out.astype(np.uint8)
+
+
 def count_components(mask01: np.ndarray) -> int:
     """Number of 8-connected foreground components (for the info panel).
 

@@ -6,6 +6,7 @@ from boneseg.postprocessing.cleanup import (
     mask_under_centerlines,
     count_components,
     remove_component_at,
+    split_wide_bands,
     threshold_and_clean,
 )
 from boneseg.postprocessing.skeleton import (
@@ -28,6 +29,7 @@ __all__ = [
     "mask_under_centerlines",
     "count_components",
     "remove_component_at",
+    "split_wide_bands",
     "threshold_and_clean",
     "build_skeleton_graph",
     "graph_to_image",

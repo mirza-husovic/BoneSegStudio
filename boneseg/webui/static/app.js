@@ -291,10 +291,12 @@ function draw() {
     fillBg("#000");
     if (S.hasMask) ctx.drawImage(S.mask, 0, 0);
   } else if (S.mode === "skeleton") {
-    fillBg("#000");
-    ctx.globalAlpha = 0.45;
+    // Dim the photo with ONE black veil over the whole frame. (Drawing the
+    // backdrop and the edit window each at 45 % stacked the alpha where they
+    // overlap, so the window showed up as a lighter patch over the rest.)
     drawPhoto();
-    ctx.globalAlpha = 1;
+    ctx.fillStyle = "rgba(0,0,0,0.55)";
+    ctx.fillRect(...fullRect());
     if (S.hasSkel) strokeVectors(ctx, SKEL_COLOR);
   } else if (S.mode === "clean") {
     fillBg("#ffffff");
@@ -428,8 +430,10 @@ function draw() {
   if (S.tool === "gcp" && gcps.length) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     gcps.forEach((g, i) => {
-      const sx = S.view.tx + g.px * k;
-      const sy = S.view.ty + g.py * k;
+      // GCPs live in FULL-image pixels, so they stay put when the edit
+      // window is swapped under them (zooming in/out).
+      const sx = S.view.tx + (g.px - S.edit.x) * S.edit.scale * k;
+      const sy = S.view.ty + (g.py - S.edit.y) * S.edit.scale * k;
       ctx.strokeStyle = "#ff9d00";
       ctx.lineWidth = 1.6;
       ctx.beginPath();
@@ -1907,31 +1911,59 @@ function renderSkelCanvas() {
 async function setEditView(rect) {
   if (!S.image || S.viewBusy) return;
   S.viewBusy = true;
-  const a = detailRatio();
-  const b = S.view.tx - S.edit.x * a, b2 = S.view.ty - S.edit.y * a;
-  const old = { x: S.edit.x, y: S.edit.y, s: S.edit.scale };
-  const carried = S.vectors;     // setupMaskCanvases() clears these
   try {
     const sum = await apiPost("/api/edit_view", rect || { whole: true });
-    applySummary(sum);
-    await loadPhoto(true);
+    // Fetch EVERYTHING for the new window before touching any state: until
+    // the swap below, the screen keeps drawing the old window consistently
+    // (old photo + old frame + old view), and the user may keep zooming.
+    const photo = (await fetchBitmap("/api/image/photo.jpg")).bitmap;
+    let mask = null, vec = null;
+    const carried = S.vectors;
     if (sum.has_result) {
+      mask = await fetchBitmap("/api/image/mask.png");
+      if (!carried) vec = await apiGet("/api/vectors").catch(() => null);
+    }
+
+    // ---- synchronous swap: no await from here on, so no frame can be
+    // drawn with a half-switched state (that is what made the picture jump
+    // and left stale patches on screen).
+    // The view is read NOW, not when the request started — the user may
+    // have zoomed or panned while the window was loading.
+    const a = detailRatio();
+    const b = S.view.tx - S.edit.x * a, b2 = S.view.ty - S.edit.y * a;
+    const old = { x: S.edit.x, y: S.edit.y, s: S.edit.scale };
+    applySummary(sum);
+    if (S.photo && S.photo.close) S.photo.close();
+    S.photo = photo;
+    setupMaskCanvases(S.edit.width, S.edit.height);
+    S.hasMask = false;
+    S.hasSkel = false;
+    resetEditState();
+    if (mask) {
+      S.maskVersion = parseInt(mask.headers.get("X-Mask-Version") || "-1", 10);
+      S.maskCtx.drawImage(mask.bitmap, 0, 0);
+      mask.bitmap.close();
+      S.hasMask = true;
+      S.tintDirty = true;
       // The polylines are the same geometry in a different frame — re-project
       // them here instead of re-downloading half a megabyte of JSON.
-      if (carried) {
-        const n = S.edit;
-        S.vectors = carried.map((line) => line.map(([x, y]) => [
-          (x / old.s + old.x - n.x) * n.scale,
-          (y / old.s + old.y - n.y) * n.scale,
-        ]));
+      const n = S.edit;
+      const lines = carried
+        ? carried.map((line) => line.map(([x, y]) => [
+            (x / old.s + old.x - n.x) * n.scale,
+            (y / old.s + old.y - n.y) * n.scale,
+          ]))
+        : vec && vec.polylines;
+      if (lines) {
+        S.vectors = lines;
         rebuildVectorPaths();
         renderSkelCanvas();
         S.hasSkel = true;
-        S.skelTint = null;
-        await loadMaskOnly();
       } else {
-        await loadMaskAndSkeleton();
+        S.vectors = null;
+        S.vectorPaths = null;
       }
+      S.skelTint = null;
     }
     S.view.k = a / S.edit.scale;
     S.view.tx = b + S.edit.x * a;
@@ -1943,6 +1975,8 @@ async function setEditView(rect) {
   } finally {
     S.viewBusy = false;
   }
+  // The user may have zoomed/panned on while this window loaded — catch up.
+  maybeSwitchEditView();
 }
 
 /* Zoom in past native detail and the server hands over that REGION at full
@@ -1973,7 +2007,12 @@ function maybeSwitchEditView() {
   }
   clearTimeout(S.viewTimer);
   S.viewTimer = setTimeout(() => {
-    if (wantWhole) { setEditView(null); return; }
+    // Re-decide with the zoom as it is NOW — it may have changed in 350 ms.
+    if (S.viewBusy || S.busy) return;
+    const nowWhole = windowed && detailRatio() < 0.9;
+    const nowFull = detailRatio() >= 1 && (S.edit.scale < 1 || windowed);
+    if (!nowWhole && !nowFull) return;
+    if (nowWhole) { setEditView(null); return; }
     const v = viewportFullRect();
     // Grow around the viewport, then clamp to the canvas cap and the image.
     // The floor matters: a window barely bigger than the viewport would be
@@ -2288,7 +2327,7 @@ $("#trainbtn").addEventListener("click", async () => {
 /* ------------------------------------------------------------------ */
 /* GCP georeferencing                                                   */
 /* ------------------------------------------------------------------ */
-let gcps = [];       // {px, py, e, n, id} — px/py in edit-image coords
+let gcps = [];       // {px, py, e, n, id} — px/py in FULL-image pixels (window-independent)
 let gcpQueue = [];   // parsed-but-unclicked points {id, e, n}
 let gcpPoints = [];  // ALL parsed file/paste points — auto-match uses these,
                      // so click order (and extra unclicked points) don't matter
@@ -2422,7 +2461,8 @@ $("#gcpcodefilter").addEventListener("input", () => {
 
 function gcpAddPoint(x, y) {
   const q = gcpQueue.shift();
-  gcps.push({ px: x, py: y, e: q ? q.e : "", n: q ? q.n : "", id: q ? q.id : "" });
+  const f = toFull(x, y);   // never store edit-window coords: the window moves
+  gcps.push({ px: f.x, py: f.y, e: q ? q.e : "", n: q ? q.n : "", id: q ? q.id : "" });
   gcpQueueInfo();
   renderGcpTable();
   requestDraw();
@@ -2496,6 +2536,7 @@ $("#gcpapply").addEventListener("click", async () => {
     }
     payload = {
       auto: true,
+      full: true,     // px/py are full-image pixels
       clicks: gcps.map((g) => ({ px: g.px, py: g.py })),
       points: pool.map((p) => ({ id: p.id, e: p.e, n: p.n })),
     };
@@ -2508,6 +2549,7 @@ $("#gcpapply").addEventListener("click", async () => {
       }
     }
     payload = {
+      full: true,
       gcps: gcps.map((g) => ({ px: g.px, py: g.py, e: parseFloat(g.e), n: parseFloat(g.n) })),
     };
   }

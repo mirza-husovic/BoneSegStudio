@@ -1271,6 +1271,11 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
             except ValueError:
                 raise HTTPException(400, f"EPSG must be a number, got: {epsg_raw}")
             extras: dict = {}
+            # New clients send FULL-image pixels (``full``); old ones sent
+            # edit-canvas coords, which are only valid for the window they
+            # were clicked in.
+            to_px = ((lambda x, y: (x, y)) if payload.get("full")
+                     else state.to_full)
 
             if payload.get("auto"):
                 # Order-free mode: clicks + a point LIST (possibly larger —
@@ -1280,7 +1285,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                 # swap and retry once, reporting the correction to the UI.
                 from boneseg.data.georef_fit import auto_assign_gcps
                 try:
-                    clicks = [state.to_full(float(c["px"]), float(c["py"]))
+                    clicks = [to_px(float(c["px"]), float(c["py"]))
                               for c in payload.get("clicks") or []]
                 except (KeyError, TypeError, ValueError):
                     raise HTTPException(400, "Every click needs px and py.")
@@ -1318,7 +1323,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                         raise HTTPException(400, "Every point needs numeric E and N.")
                     if swap:
                         e, n = n, e
-                    gx, gy = state.to_full(float(g["px"]), float(g["py"]))
+                    gx, gy = to_px(float(g["px"]), float(g["py"]))
                     gcps.append({"px": gx, "py": gy, "e": e, "n": n})
             try:
                 georef2, residuals, rms = georef_from_gcps(gcps, epsg)

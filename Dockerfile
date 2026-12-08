@@ -36,7 +36,7 @@ COPY . .
 
 # Where the app looks for the checkpoint INSIDE the container. The file itself
 # is supplied at runtime via the bind mount above — never copied into the image.
-ENV BONESEG_MODEL_PATH=/models/final7/best_bone_model.pth
+ENV BONESEG_MODEL_PATH=/models/model1/best_bone_model.pth
 
 EXPOSE 7860
 

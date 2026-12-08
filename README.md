@@ -140,11 +140,11 @@ pip install -r requirements.txt
 The trained weights are not stored in the repository (53 MB binary). Download
 `best_bone_model.pth` from the
 [latest release](https://github.com/mirza-husovic/BoneSegStudio/releases/latest)
-and put it in `models/final7/`:
+and put it in `models/model1/` (an older `models/final7/` folder is still found):
 
 ```powershell
-mkdir models\final7
-curl.exe -L -o models\final7\best_bone_model.pth https://github.com/mirza-husovic/BoneSegStudio/releases/latest/download/best_bone_model.pth
+mkdir models\model1
+curl.exe -L -o models\model1\best_bone_model.pth https://github.com/mirza-husovic/BoneSegStudio/releases/latest/download/best_bone_model.pth
 ```
 
 That is the production model the app loads by default. See
@@ -318,8 +318,8 @@ flowchart TD
   texture) are not counted; expect to delete some of those in the editor.
 - **Weights:** published as a [release asset](https://github.com/mirza-husovic/BoneSegStudio/releases/latest)
   rather than committed to the repository. The active model is set by
-  `model_key` in `boneseg/config.py` (default `model7`); its checkpoint is
-  read from `models/final7/best_bone_model.pth`, and `BONESEG_MODEL_PATH` can
+  `model_key` in `boneseg/config.py` (default `model1`, shown as Model 1); its checkpoint is
+  read from `models/model1/best_bone_model.pth`, and `BONESEG_MODEL_PATH` can
   override the path.
 - **Inference:** reflect-padded sliding window (patch 512, stride 256),
   sigmoid probabilities averaged over overlaps; optional 4-way flip TTA.

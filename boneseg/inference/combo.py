@@ -1,4 +1,4 @@
-"""Combo engine: fine-tuned SAM 3 finds each bone as its own object, model7 places its edge.
+"""Model 2 engine: fine-tuned SAM 3 finds each bone as its own object, Model 1 places its edge.
 
 Pipeline (identical to the standalone prototype ("Crtač v4") that was evaluated on the FINAL7 test graves):
 
@@ -6,11 +6,11 @@ Pipeline (identical to the standalone prototype ("Crtač v4") that was evaluated
 2. SAM 3, fine-tuned on bone outlines (test AP50 0.456 vs 0.354 zero-shot), runs on
    3x3 overlapping tiles + the whole image + a "skull" prompt. Each bone becomes one
    instance mask; masks cut by an inner tile edge and duplicates are dropped.
-3. model7 runs at full resolution and gives the bone-edge probability ridge.
-4. Every instance outline is grown by 1 px, then each point snaps to the nearest model7
+3. Model 1 runs at full resolution and gives the bone-edge probability ridge.
+4. Every instance outline is grown by 1 px, then each point snaps to the nearest Model 1
    ridge within 6 px (points next to another bone stay put so neighbours don't merge),
    smoothed with corners kept, and simplified.
-5. Outlines whose mean model7 score is below 0.30 are probably stones -> "uncertain".
+5. Outlines whose mean Model 1 score is below 0.30 are probably stones -> "uncertain".
 
 The outlines themselves are handed to BoneSeg as the centerline vectors (exactly as
 drawn, one closed line per bone; re-skeletonizing them would fuse touching bones), and
@@ -18,7 +18,7 @@ rendered as thin strokes into a probability-like map (bones 1.0, uncertain 0.45)
 becomes the mask: at the default threshold 0.5 only the bones are drawn, lowering it
 to 0.45 or below brings the uncertain outlines in.
 
-SAM 3 is Meta's model under the SAM License (see models/combo/README.md).
+SAM 3 is Meta's model under the SAM License (see models/model2/README.md).
 """
 
 from __future__ import annotations
@@ -40,18 +40,18 @@ from boneseg.logging_setup import get_logger
 logger = get_logger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-DELTA_PATH = Path(os.environ.get("BONESEG_COMBO_DELTA",
-                                 str(PROJECT_ROOT / "models" / "combo" / "sam3_kosti_best.pt")))
+DELTA_PATH = Path(os.environ.get("BONESEG_MODEL2_DELTA",
+                                 str(PROJECT_ROOT / "models" / "model2" / "sam3_kosti_best.pt")))
 SAM3_ID = "facebook/sam3"
 
 WORK = 2048            # working resolution (long side) for SAM 3 and the outline geometry
 IMG = 1008             # SAM 3 input size
 SAM_THR = 0.4          # instance score threshold (gave the test AP50 0.456)
 GROW_PX = 1            # SAM 3 masks sit ~0.7 px inside the bone on average
-SNAP_R = 6.0           # how far (px) an outline point may move to the model7 ridge
-SNAP_THR = 0.20        # minimum model7 value for a ridge to count
+SNAP_R = 6.0           # how far (px) an outline point may move to the Model 1 ridge
+SNAP_THR = 0.20        # minimum Model 1 value for a ridge to count
 LOCK_R = 3.0           # points this close to another bone don't snap
-BONE_SCORE = 0.30      # mean model7 along the outline; below -> uncertain (stone?)
+BONE_SCORE = 0.30      # mean Model 1 along the outline; below -> uncertain (stone?)
 SMOOTH = 3.0
 CORNER_K, CORNER_DEG = 6, 50
 DP = 0.25
@@ -66,7 +66,7 @@ def _load_sam3(device: torch.device):
     from transformers import Sam3Model, Sam3Processor
 
     if not DELTA_PATH.exists():
-        raise FileNotFoundError(f"Combo-model weights not found: {DELTA_PATH}")
+        raise FileNotFoundError(f"Model 2 weights not found: {DELTA_PATH}")
     proc = Sam3Processor.from_pretrained(SAM3_ID)
     m = Sam3Model.from_pretrained(SAM3_ID, torch_dtype=torch.float16)
     ck = torch.load(str(DELTA_PATH), map_location="cpu", weights_only=False)
@@ -87,7 +87,7 @@ def _load_sam3(device: torch.device):
 def get_sam3(device: torch.device):
     global _SAM
     if _SAM is None:
-        logger.info("Loading SAM 3 (combo model) from %s …", DELTA_PATH)
+        logger.info("Loading SAM 3 (Model 2) from %s …", DELTA_PATH)
         _SAM = _load_sam3(device)
     return _SAM
 
@@ -363,8 +363,8 @@ def predict_combo(
 ) -> tuple[np.ndarray, dict]:
     """Full-resolution RGB uint8 -> (stroke map float32 like a probability map, info).
 
-    ``predict_unet(model, img, progress_cb)`` runs model7 at full resolution (no TTA,
-    the setting the combo model was evaluated with)."""
+    ``predict_unet(model, img, progress_cb)`` runs Model 1 at full resolution (no TTA,
+    the setting Model 2 was evaluated with)."""
     from skimage.segmentation import expand_labels
 
     def sub(a, b):
@@ -415,5 +415,5 @@ def predict_combo(
     if progress_cb:
         progress_cb(1.0)
     info = dict(objects=int(lab.max()), bones=len(layers["bones"]), uncertain=len(layers["uncertain"]), lines=lines)
-    logger.info("Combo: %d SAM 3 objects -> %d bone outlines, %d uncertain", info["objects"], info["bones"], info["uncertain"])
+    logger.info("Model 2: %d SAM 3 objects -> %d bone outlines, %d uncertain", info["objects"], info["bones"], info["uncertain"])
     return out, info

@@ -449,7 +449,7 @@ class BonePipeline:
 
     def _assemble_combo(self, source_path, image, georef, prob, mask, settings, crt,
                         inference_seconds, t0) -> PipelineResult:
-        """Combo engine: its outlines ARE the drawing (one closed line per bone), so they
+        """Model 2: its outlines ARE the drawing (one closed line per bone), so they
         become the centerlines verbatim instead of being re-derived from the mask —
         a medial axis would fuse touching bones into one line. Uncertain outlines
         (probably stone) join when the threshold is at or below their value."""
@@ -478,7 +478,7 @@ class BonePipeline:
             postprocess_seconds=time.time() - t0,
         )
         result.stats["combo"] = dict(objects=crt["objects"], bones=crt["bones"], uncertain=crt["uncertain"])
-        logger.info("Combo result: %d outlines (threshold %.2f)", len(polylines_px), cut)
+        logger.info("Model 2 result: %d outlines (threshold %.2f)", len(polylines_px), cut)
         return result
 
     def process(
@@ -551,7 +551,7 @@ class BonePipeline:
                 result.image, result.mask, result.polylines_px, result.georef,
                 out_dir / f"{stem}_plate.pdf",
                 label=stem, site=export.plate_site, note=export.plate_note,
-                model_name=self.engine.spec.key,
+                model_name=self.engine.spec.display_name.split(" — ")[0],
                 overlay_opacity=min(display.overlay_opacity, 0.4),
             )
             if plate_path is not None:
@@ -614,7 +614,7 @@ class BonePipeline:
                             result.image, result.mask, result.polylines_px,
                             result.georef, label=path.stem,
                             site=export.plate_site, note=export.plate_note,
-                            model_name=self.engine.spec.key,
+                            model_name=self.engine.spec.display_name.split(" — ")[0],
                             overlay_opacity=min(display.overlay_opacity, 0.4))
                         if fig is not None:
                             catalog.savefig(fig)
@@ -658,7 +658,7 @@ class BonePipeline:
         summary_path = output_dir / "batch_summary.json"
         with open(summary_path, "w", encoding="utf-8") as f:
             json.dump({
-                "model": self.engine.spec.key,
+                "model": self.engine.spec.display_name.split(" — ")[0],
                 "device": self.engine.device_info.label,
                 "threshold": postprocess.threshold,
                 "tta": inference.use_tta,

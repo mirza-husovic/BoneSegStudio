@@ -779,7 +779,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                     state.cl_add = None
                     state.cl_remove = None
                     state.mask_added = None
-                    # Combo-model outlines are the drawing itself: edits keep them verbatim.
+                    # Model 2 outlines are the drawing itself: edits keep them verbatim.
                     state.vectors_locked = "combo" in result.stats
                     state.pp_applied = pp
                 state.job.update(status="done", progress=1.0, message="Done")

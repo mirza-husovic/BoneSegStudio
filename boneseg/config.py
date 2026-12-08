@@ -24,12 +24,18 @@ PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
 # downloaded from the releases page. Point the app at them with the
 # BONESEG_MODEL_PATH environment variable, or drop the checkpoint at the
 # default location below.
-DEFAULT_MODEL_PATH: Path = Path(
-    os.environ.get(
-        "BONESEG_MODEL_PATH",
-        str(PROJECT_ROOT / "models" / "final7" / "best_bone_model.pth"),
-    )
-)
+def _default_model_path() -> Path:
+    """models/model1/ (since v1.2); installs that followed the v1.1 README keep
+    the checkpoint in models/final7/, which is still found."""
+    env = os.environ.get("BONESEG_MODEL_PATH")
+    if env:
+        return Path(env)
+    new = PROJECT_ROOT / "models" / "model1" / "best_bone_model.pth"
+    old = PROJECT_ROOT / "models" / "final7" / "best_bone_model.pth"
+    return old if (not new.exists() and old.exists()) else new
+
+
+DEFAULT_MODEL_PATH: Path = _default_model_path()
 
 # Promptable segmentation (walls, stones, any feature the bone-UNet was
 # never trained for) — separate from the bone model, loaded lazily on
@@ -150,7 +156,7 @@ class ExportSettings:
 class AppConfig:
     """Top-level bundle handed to the pipeline and the UI."""
 
-    model_key: str = "model7"   # production (2026-09-22): model7 (ex final7), trained on FINAL7, full-frame
+    model_key: str = "model1"   # Model 1 = the production UNet (internally model7, trained on FINAL7, full-frame)
     inference: InferenceSettings = field(default_factory=InferenceSettings)
     postprocess: PostprocessSettings = field(default_factory=PostprocessSettings)
     display: DisplaySettings = field(default_factory=DisplaySettings)

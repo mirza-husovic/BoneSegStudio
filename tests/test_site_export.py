@@ -84,7 +84,9 @@ def test_underscore_ids_are_not_numbers() -> None:
     assert pts[0]["id"] == "157_1" and abs(pts[0]["e"] - 574809.336) < 1e-6
 
 
-def test_site_export_writes_bone_lines() -> None:
+def test_site_export_writes_bone_outlines() -> None:
+    """Old exports (before v1.2: _centerlines + _polygons) are read: only the
+    drawing comes through, the mask edges are dropped."""
     import ezdxf
     import pyogrio
 
@@ -103,15 +105,37 @@ def test_site_export_writes_bone_lines() -> None:
         assert site["mode"] == "map" and site["crs"] == "EPSG:3765"
         assert site["graves"][0]["georeferenced"]
         res = export_site(site["graves"], str(Path(tmp) / "plan"), site["crs"], ["dxf", "gpkg", "pdf"],
-                          photos=False, outlines=True, centerlines=True)
+                          photos=False, lines=True)
         doc = ezdxf.readfile(str(Path(tmp) / "plan.dxf"))
         layers = {l.dxf.name: l.is_on() for l in doc.layers if l.dxf.name.startswith("GR1")}
-        assert layers.get("GR1_LINES") is True, layers   # the drawing, visible
-        assert any(e.dxf.layer == "GR1_LINES" for e in doc.modelspace().query("LWPOLYLINE"))
+        assert layers == {"GR1_OUTLINES": True}, layers   # the drawing only, visible
+        assert len(doc.modelspace().query("LWPOLYLINE")) == 1   # the line, not the old mask edge
         names = {n for n, _ in pyogrio.list_layers(str(Path(tmp) / "plan.gpkg"))}
-        assert {"bone_lines", "mask_edges"} <= names
+        assert "bone_outlines" in names and "mask_edges" not in names
         assert (Path(tmp) / "plan.pdf").stat().st_size > 1000
         assert res["graves"] == 1
+
+
+def test_site_reads_new_and_old_dxf() -> None:
+    """Per-grave DXF since v1.2: the drawing on BONE_OUTLINE (closed outlines
+    closed). Before: BONE_CENTERLINE = drawing, BONE_OUTLINE = mask edges."""
+    import ezdxf
+    from boneseg.data.site import _read_dxf
+    from boneseg.data.writers import save_dxf
+
+    loop = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.0)]
+    with tempfile.TemporaryDirectory() as tmp:
+        new = Path(tmp) / "new.dxf"
+        save_dxf([loop, [(2.0, 0.0), (3.0, 1.0)]], new, None)
+        got = _read_dxf(new)
+        assert len(got) == 2 and got[0][0] == got[0][-1]
+        old = Path(tmp) / "old.dxf"
+        doc = ezdxf.new("R2010")
+        doc.layers.add("BONE_OUTLINE"); doc.layers.add("BONE_CENTERLINE")
+        doc.modelspace().add_lwpolyline(loop[:-1], close=True, dxfattribs={"layer": "BONE_OUTLINE"})
+        doc.modelspace().add_lwpolyline([(2.0, 0.0), (3.0, 1.0)], dxfattribs={"layer": "BONE_CENTERLINE"})
+        doc.saveas(str(old))
+        assert _read_dxf(old) == [[(2.0, 0.0), (3.0, 1.0)]]
 
 
 if __name__ == "__main__":

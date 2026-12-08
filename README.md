@@ -68,11 +68,16 @@ held-out grave at default settings, captured live from the running app.
   hit *Apply settings* to re-render **without re-running the network** (the
   probability map is cached).
 - **Skeletonization** with branch pruning and isolated-fragment removal for
-  clean archaeological centerlines.
-- **One line per bone edge.** The model draws every bone's contour as a thin
-  stroke; its spline-smoothed **centerline** is the drawing: what the Skeleton
-  view shows, what you edit, and what every export writes. (The stroke's
-  outer edge is kept only as an optional check layer, *mask edges*.)
+  clean archaeological line drawings.
+- **One line per bone edge: the bone outline.** Model 1 draws every bone's
+  contour as a thin stroke and the middle of that stroke, spline-smoothed, is
+  the outline; Model 2 gives every bone its own closed outline. The outline
+  is the drawing: what the Skeleton view shows, what you edit, and what every
+  export writes.
+- **Two models:** **Model 1** (UNet, runs without a GPU) and **Model 2**
+  (fine-tuned SAM 3 finds each bone as its own object, Model 1 pins its
+  outline to the bone edge: one closed outline per bone, touching bones kept
+  apart; needs a GPU).
 - **Vectorization** to **DXF** (AutoCAD), **GeoJSON** and **SVG**, in the
   input CRS when georeferenced.
 - **In-app georeferencing (GCP tool)**: load the survey point file (TXT / CSV /
@@ -188,19 +193,17 @@ Useful flags:
    outside a rectangle you drag around the skeleton (e.g. a neighbouring
    grave). **Ctrl+Z / Ctrl+Y** undo/redo any step.
    **Apply edits** rebuilds the skeleton and vectors from your correction.
-5. Correct the **centerlines directly**: the **Line pen (P)** draws
-   centerlines in any view (they become vector centerlines verbatim —
+5. Correct the **outlines directly**: the **Line pen (P)** draws
+   outlines in any view (they become vector outlines verbatim —
    never pruned as noise); over the **Skeleton / Clean** views the Eraser
-   and Select tools act on centerlines instead of the mask. Direct
-   centerline edits survive further mask edits and re-applies; they reset
+   and Select tools act on the outlines instead of the mask. Direct
+   outline edits survive further mask edits and re-applies; they reset
    only when you re-run inference or *Apply settings*.
    The Skeleton/Clean views render the **actual spline-smoothed vector
    polylines** (crisp at any zoom, like GIS/CAD) — exactly the geometry
    the GeoJSON/DXF export writes, so what you see is what you get. While
    you are mid-edit the view temporarily shows the raster edit layer;
    after *Apply edits* it returns to crisp vectors.
-   When you edit in the Skeleton view, the edited lines also decide the
-   outlines: mask parts no line runs through are left out of every export.
 6. **Georeference (G)**: drop the survey point file into the GCP panel,
    click the markers on the photo in any order, check the EPSG (pre-filled
    from the numbers) and **Apply georeference**; the fit error is shown in
@@ -216,8 +219,7 @@ Useful flags:
    **Process folder**.
 10. **Site** (toolbar): add graves (photos, export folders or any exported
     file) with **Graves...** / **Folder...**, tick the ones to show, and export
-    the site plan (DXF / GPKG / PDF). Keep **Bone lines** on; **Mask edges** is
-    only for checking the raw mask.
+    the site plan (DXF / GPKG / PDF) with **Bone outlines** on.
 
 ### Viewer controls
 
@@ -228,7 +230,7 @@ Useful flags:
 | Double-click (Pan tool) / `F` / **Fit** | Fit image to window |
 | `B` / `E` / `P` / `S` / `H` | Brush / Eraser / Line pen / Select / Pan |
 | `N` / `G` / `M` | Nodes (move line points) / GCP georeferencing / SAM |
-| `X` / `J` / `K` | Cut a centerline / join two line ends / keep only a rectangle |
+| `X` / `J` / `K` | Cut an outline / join two line ends / keep only a rectangle |
 | `[` `]` | Tool size down/up |
 | `1` `2` `3` `4` `5` | Overlay / Original / Mask / Skeleton / Clean view |
 | Ctrl+Z / Ctrl+Y | Undo / redo mask edits |
@@ -295,12 +297,9 @@ flowchart TD
     B --> C["Binary mask<br/>threshold + cleanup"]
     EDIT["Manual correction<br/>paint · erase · undo/redo"] -.-> C
     C --> F["Skeleton (thinning)<br/>+ branch pruning"]
-    C --> G["Edge tracing<br/>(smoothed)"]
-    F --> H["Centerline polylines<br/>spline-smoothed = the drawing"]
-    G --> I["Mask edges<br/>(optional check layer)"]
+    F --> H["Bone outlines<br/>spline-smoothed = the drawing"]
     C --> J["Export"]
     H --> J
-    I --> J
     GCP["GCP georeferencing"] -.-> J
     J --> K["GeoJSON · DXF · SVG · GeoTIFF<br/>mask / overlay / skeleton PNG · plate PDF"]
     K --> L["CAD / GIS tools"]
@@ -316,6 +315,15 @@ flowchart TD
   plain Dice heavily penalizes lines shifted by a pixel or two). The 50 px
   window means false positives far from the skeleton (stones, roots, soil
   texture) are not counted; expect to delete some of those in the editor.
+- **Model 2:** SAM 3 (Meta) fine-tuned on bone outlines finds every bone as
+  its own instance (3×3 overlapping tiles + the whole image + a "skull"
+  prompt, on a 2048 px working copy); each instance outline is grown by 1 px,
+  snapped to the Model 1 edge ridge within 6 px, smoothed with corners kept
+  and handed over verbatim as the bone outlines. Outlines Model 1 rates as
+  stone are kept back and appear when the threshold is lowered to 0.45. On the
+  held-out graves: instance AP50 0.456 (0.354 for SAM 3 without fine-tuning).
+  Needs a CUDA GPU (~2 GB) and the SAM 3 base weights from Hugging Face
+  (gated; SAM License).
 - **Weights:** published as a [release asset](https://github.com/mirza-husovic/BoneSegStudio/releases/latest)
   rather than committed to the repository. The active model is set by
   `model_key` in `boneseg/config.py` (default `model1`, shown as Model 1); its checkpoint is
@@ -326,22 +334,23 @@ flowchart TD
 - **Postprocessing:** threshold (default 0.5) → remove small components →
   skeleton (Zhang-Suen thinning; medial axis selectable in `config.py`) →
   prune short terminal branches and isolated fragments → spline-smoothed
-  centerline polylines.
+  bone outlines (Model 1).
 - **Coordinates:** georeferenced inputs produce geo-space rasters, GeoJSON and
   DXF in the input CRS; plain images use pixel coordinates with Y negated to
   match QGIS's placement of an ungeoreferenced raster.
   Photos are georeferenced in the app from survey points (GCP tool); the fit is
   stored next to the photo as `<photo>.gcps.json` plus a world file, so the
   photo reopens georeferenced.
-- **Exports:** mask raster, overlay PNG, skeleton PNG, GeoJSON (centerlines +
-  mask-edge polygons), **DXF** (AutoCAD R2010: the drawing on layer
-  `BONE_CENTERLINE`, the photo on `PHOTO`, the `BONE_OUTLINE` mask-edge layer
-  switched off; open in AutoCAD and save as DWG there), SVG, GeoTIFF photo,
-  A4 plate PDF.
+- **Exports:** mask raster, overlay PNG, skeleton PNG, GeoJSON
+  (`<stem>_outlines.geojson`), **DXF** (AutoCAD R2010: the drawing on layer
+  `BONE_OUTLINE`, closed outlines as closed polylines, the photo on `PHOTO`;
+  open in AutoCAD and save as DWG there), SVG, GeoTIFF photo, A4 plate PDF.
+  Exports before v1.2 had the drawing on `BONE_CENTERLINE` (and a
+  `BONE_OUTLINE` layer with the mask edges, now dropped); the Site view still
+  reads them.
 - **Site plan (Site view):** the visible graves in one CRS. DXF with layers
-  `<grave>_LINES` (the drawing), optional `<grave>_MASK_EDGE` and
-  `<grave>_PHOTO`; GeoPackage layers `bone_lines`, `mask_edges`,
-  `photo_footprints` (attribute `grave`) plus one GeoTIFF per photo; an A3 PDF
+  `<grave>_OUTLINES` (the drawing) and `<grave>_PHOTO`; GeoPackage layers
+  `bone_outlines`, `photo_footprints` (attribute `grave`) plus one GeoTIFF per photo; an A3 PDF
   at the largest standard scale (1:20 ... 1:10 000) that fits the graves.
 - **Viewer:** scroll = zoom, drag = pan, double-click = reset on the
   Overlay / Original / Mask / Skeleton tabs.
@@ -398,7 +407,7 @@ DXF / SVG. Both figures are raw model output at default settings (threshold
 | **Skeleton is empty** | `sknw` may be missing (`pip install sknw`), or the mask is empty at the current threshold — lower the threshold and *Apply settings*. |
 | **Port 7860 in use** | The launcher now auto-selects the next free port and prints the URL. To force one: `python app.py --port 7861`. |
 | **Site view map stays empty** | The map library and basemap tiles come from the internet; check the connection. Single-grave Export works offline. |
-| **Double lines in CAD** | A mask-edge layer is on (`BONE_OUTLINE` / `<grave>_MASK_EDGE`). Turn it off; the drawing is `BONE_CENTERLINE` / `<grave>_LINES`. |
+| **Double lines in CAD** | A file exported before v1.2 with its mask-edge layer on (`BONE_OUTLINE` next to `BONE_CENTERLINE`, or `<grave>_MASK_EDGE`). Turn that layer off, or export again. |
 | **Grave lands far away on the map** | Wrong EPSG for the survey points, or E/N swapped. The Site view says which; fix the EPSG in the GCP panel and apply again. |
 | **Logs** | See `logs/boneseg.log` (rotating, 5 MB × 5). Model loading, inference, export and errors are all recorded. |
 

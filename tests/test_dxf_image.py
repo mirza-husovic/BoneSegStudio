@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as td:
     # AutoCAD cannot display sheared/rotated rasters at all) --------------- #
     out = td / "geo" / "grave.dxf"
     out.parent.mkdir()
-    save_dxf(rings, lines, out, GEOREF, image_rgb=PHOTO_RGB)
+    save_dxf(rings + lines, out, GEOREF, image_rgb=PHOTO_RGB)
     doc, img = read_image_entity(out)
     assert (out.parent / "grave_photo.jpg").is_file(), "underlay JPEG missing"
     # AutoCAD resolves ABSOLUTE image paths most reliably (ezdxf docs);
@@ -86,7 +86,7 @@ with tempfile.TemporaryDirectory() as td:
     out2 = td / "px" / "grave.dxf"
     out2.parent.mkdir()
     px_rings = [[(10.0, -10.0), (100.0, -10.0), (100.0, -80.0)]]
-    save_dxf(px_rings, [], out2, None, image_rgb=PHOTO_RGB)
+    save_dxf(px_rings, out2, None, image_rgb=PHOTO_RGB)
     _doc2, img2 = read_image_entity(out2)
     assert img2.dxf.insert.x == 0.0 and img2.dxf.insert.y == -float(H)
     assert img2.dxf.u_pixel.x == 1.0 and img2.dxf.v_pixel.y == 1.0
@@ -94,9 +94,22 @@ with tempfile.TemporaryDirectory() as td:
 
     # --- no image args -> classic DXF, no IMAGE entity -------------------- #
     out3 = td / "plain.dxf"
-    save_dxf(rings, lines, out3, GEOREF)
+    save_dxf(rings + lines, out3, GEOREF)
     doc3 = ezdxf.readfile(str(out3))
     assert len(doc3.modelspace().query("IMAGE")) == 0
     print("plain DXF (no image) unchanged OK")
+
+    # --- the drawing is on BONE_OUTLINE; a line ending at its start is a
+    # closed polyline (Model 2 outlines), no mask-edge layer any more ----- #
+    out4 = td / "closed.dxf"
+    loop = [T * p for p in [(10, 10), (100, 10), (100, 80), (10, 80), (10, 10)]]
+    save_dxf([loop] + lines, out4, GEOREF)
+    doc4 = ezdxf.readfile(str(out4))
+    pl = list(doc4.modelspace().query("LWPOLYLINE"))
+    assert {e.dxf.layer for e in pl} == {"BONE_OUTLINE"}
+    assert [e.closed for e in pl] == [True, False]
+    assert len(pl[0]) == 4                     # closing point not duplicated
+    assert "BONE_CENTERLINE" not in {ly.dxf.name for ly in doc4.layers}
+    print("BONE_OUTLINE layer + closed outlines OK")
 
 print("DXF IMAGE TEST PASSED")

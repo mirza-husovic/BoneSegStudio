@@ -1112,15 +1112,14 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         fresh georeference shows on the map before anything is exported."""
         if state.image is None or state.georef is None or state.source_path is None:
             return None
-        rings, lines = [], []
+        rings, lines = [], []   # rings (mask edges) are no longer shown
         if state.result is not None and state.result.georef is not None:
-            rings = [list(map(tuple, r)) for r in state.result.rings()]
             lines = [list(map(tuple, l)) for l in state.result.polylines_out]
         return {"name": state.source_path.stem, "stem": state.source_path.stem,
                 "photo": str(state.source_path), "image": state.image,
                 "georef": state.georef, "rings": rings, "lines": lines,
-                # Hand-edited centerlines (eraser in Skeleton view, Line pen)
-                # live only in the lines — the mask/outlines don't show them.
+                # Hand-edited outlines (eraser in Skeleton view, Line pen)
+                # live only in the lines.
                 "edited_lines": bool(state.vectors_locked),
                 "key": (str(state.source_path), id(state.georef))}
 
@@ -1178,8 +1177,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
             return export_site(graves, out, payload.get("crs") or None,
                                list(payload.get("formats") or []), cur,
                                photos=bool(payload.get("photos", True)),
-                               outlines=bool(payload.get("outlines", True)),
-                               centerlines=bool(payload.get("centerlines", False)),
+                               lines=bool(payload.get("lines", True)),
                                labels=bool(payload.get("labels", True)),
                                title=str(payload.get("title", "")).strip())
         except ValueError as exc:

@@ -625,7 +625,7 @@ function strokeBegin(ix, iy) {
   const layer = activeLayer();
   if (layer === "mask" && S.vectorsLocked && !S.lockWarned) {
     S.lockWarned = true;
-    toast("Your hand-drawn centerlines are locked — mask edits no longer redraw " +
+    toast("Your hand-drawn outlines are locked — mask edits no longer redraw " +
           "them. Erased mask drops the lines on it; newly painted mask gets its " +
           "own line. Only Run / Apply settings rebuilds everything.", "", 9000);
   }
@@ -706,11 +706,11 @@ function selectComponentAt(ix, iy) {
   if (layer === "skel") {
     const tol = NODE_HIT_PX / S.view.k;
     const seg = nearestSegment(ix, iy, Math.max(tol, 6 / S.view.k));
-    if (!seg) { clearSelection(); toast("No centerline under that point."); return; }
+    if (!seg) { clearSelection(); toast("No outline under that point."); return; }
     S.selection = { layer: "skel", vectorLi: seg.li };
     updateEditButtons();
     requestDraw();
-    toast("Selected centerline — press Delete to remove it.", "ok", 3500);
+    toast("Selected outline — press Delete to remove it.", "ok", 3500);
     return;
   }
   const what = "mask component";
@@ -793,7 +793,7 @@ function deleteSelection() {
     S.selection = null;
     updateEditButtons();
     requestDraw();
-    toast("Centerline deleted.", "ok", 2500);
+    toast("Outline deleted.", "ok", 2500);
     return;
   }
   const ctx2 = layerCtx(sel.layer);
@@ -1019,7 +1019,7 @@ function snapPoint(ix, iy) {
 /* --- node tool operations ---------------------------------------------- */
 function nodeSelectAt(ix, iy) {
   if (!(S.vectors && S.vectors.length)) {
-    toast("No centerlines yet — run inference or draw with the Line pen.");
+    toast("No outlines yet — run inference or draw with the Line pen.");
     return true;                 // nothing to marquee either
   }
   clearSelection();
@@ -1159,7 +1159,7 @@ function keepFinish() {
   }
   clearSelection();
   if (activeLayer("keep") === "skel") {
-    if (!S.vectors || !S.vectors.length) { toast("No centerlines yet."); return; }
+    if (!S.vectors || !S.vectors.length) { toast("No outlines yet."); return; }
     snapshotVectors();
     const { removed, cut } = keepVectorsInRect(x0, y0, x1, y1);
     if (!removed && !cut) {
@@ -1233,7 +1233,7 @@ function insertNodeAt(ix, iy) {
 function cutLineAt(ix, iy) {
   const tol = Math.max(NODE_HIT_PX / S.view.k, 3 / S.view.k);
   const seg = nearestSegment(ix, iy, tol);
-  if (!seg) { toast("Point at a centerline to cut it (X).", "", 3000); return; }
+  if (!seg) { toast("Point at an outline to cut it (X).", "", 3000); return; }
   const line = S.vectors[seg.li];
   snapshotVectors();
   const cut = [seg.cx, seg.cy];
@@ -1245,7 +1245,7 @@ function cutLineAt(ix, iy) {
   S.nodeSel = null; S.nodeMulti = [];
   markVecDirty();
   requestDraw();
-  toast("Cut — the two halves are separate centerlines now.", "ok", 3000);
+  toast("Cut — the two halves are separate outlines now.", "ok", 3000);
 }
 
 /* Join the endpoint under the cursor (or the selected one) to the nearest
@@ -1277,7 +1277,7 @@ function joinNear(ix, iy) {
     }
     from = best;
   }
-  if (!from) { toast("Point at the end of a centerline to join it (J).", "", 3500); return; }
+  if (!from) { toast("Point at the end of an outline to join it (J).", "", 3500); return; }
   let mate = null;
   for (let li = 0; li < V.length; li++) {
     if (li === from.li) continue;
@@ -1286,7 +1286,7 @@ function joinNear(ix, iy) {
       if (d <= tol && (!mate || d < mate.d)) mate = { ...e, d };
     }
   }
-  if (!mate) { toast(`No other centerline end within ${JOIN_PX} px to join to.`, "", 4000); return; }
+  if (!mate) { toast(`No other outline end within ${JOIN_PX} px to join to.`, "", 4000); return; }
   snapshotVectors();
   const a = V[from.li].slice(), b = V[mate.li].slice();
   if (from.vi === 0) a.reverse();          // A must END at the join
@@ -1299,7 +1299,7 @@ function joinNear(ix, iy) {
   S.nodeSel = null; S.nodeMulti = [];
   markVecDirty();
   requestDraw();
-  toast(`Joined — ${merged.length} points in one centerline.`, "ok", 3000);
+  toast(`Joined — ${merged.length} points in one outline.`, "ok", 3000);
 }
 
 function deleteNode() {
@@ -1432,7 +1432,7 @@ $("#samblank").addEventListener("click", async () => {
 
 /* --- vector line pen (click to place points) --------------------------- */
 function vecPenAdd(ix, iy) {
-  if (!S.result) { toast("Run inference first, then draw centerlines."); return; }
+  if (!S.result) { toast("Run inference first, then draw outlines."); return; }
   if (S.mode === "mask" || S.mode === "original") setMode("overlay");
   const snap = snapPoint(ix, iy);
   if (!S.vecPen) S.vecPen = [];
@@ -1504,7 +1504,7 @@ canvas.addEventListener("pointerdown", (e) => {
   } else if (S.tool === "eraser" && activeLayer() === "skel") {
     // Vector eraser: over Skeleton/Clean the eraser trims the centerline
     // polylines directly, so lines stay crisp vectors while erasing (no raster).
-    if (!S.vectors || !S.vectors.length) { toast("No centerlines to erase yet."); return; }
+    if (!S.vectors || !S.vectors.length) { toast("No outlines to erase yet."); return; }
     clearSelection();
     snapshotVectors();
     S.vecErase = { lastX: p.x, lastY: p.y, changed: false };
@@ -1654,7 +1654,7 @@ window.addEventListener("keydown", (e) => {
         const v = S.vectors[S.nodeSel.li][S.nodeSel.vi];
         cutLineAt(v[0], v[1]);
       } else {
-        toast("Point at a centerline (or select a node) to cut it.", "", 3500);
+        toast("Point at an outline (or select a node) to cut it.", "", 3500);
       }
       break;
     }
@@ -2013,7 +2013,7 @@ function updateStats() {
   const r = S.result;
   if (r) {
     t += ` · inference ${r.inference_seconds}s · <b>${r.n_components}</b> components · ` +
-         `<b>${r.n_centerlines}</b> centerlines · fg ${(r.fg_fraction * 100).toFixed(2)}%`;
+         `<b>${r.n_centerlines}</b> outlines · fg ${(r.fg_fraction * 100).toFixed(2)}%`;
     if (r.edited) t += " · ✏️ edited";
   } else {
     t += " · not processed yet";
@@ -2034,8 +2034,8 @@ function confirmDiscardEdits(rebuild = false) {
   // again, so hand-drawn centerlines that were already APPLIED go too — the
   // one way left to lose that work, so it asks first.
   if (rebuild && S.result && S.result.edited) {
-    return confirm("This rebuilds the mask and centerlines from scratch — your " +
-                   "hand edits (drawn/deleted centerlines) will be lost. Continue?");
+    return confirm("This rebuilds the mask and outlines from scratch — your " +
+                   "hand edits (drawn/deleted outlines) will be lost. Continue?");
   }
   return true;
 }
@@ -2793,7 +2793,7 @@ function renderBatchTable(rows) {
   }).join("");
   $("#batchtablewrap").innerHTML =
     `<table><tr><th>File</th><th>Status</th><th>Size</th><th>Components</th>` +
-    `<th>Centerlines</th><th>Seconds</th></tr>${cells}</table>` +
+    `<th>Outlines</th><th>Seconds</th></tr>${cells}</table>` +
     `<p class="hint">Click a file name to open it in the editor with its batch result (no re-inference).</p>`;
 }
 

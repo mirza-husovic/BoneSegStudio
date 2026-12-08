@@ -58,7 +58,7 @@ from boneseg.postprocessing import (
     rasterize_polylines,
     remove_component_at,
 )
-from boneseg.postprocessing.vectorize import Polyline, rings_to_geojson_dict
+from boneseg.postprocessing.vectorize import Polyline
 
 logger = get_logger(__name__)
 
@@ -519,24 +519,20 @@ class BonePipeline:
             written.append(save_skeleton_png(result.skeleton, out_dir / f"{stem}_skeleton.png"))
         if export.save_geojson:
             written.append(
-                save_geojson(result.polylines_out, out_dir / f"{stem}_centerlines.geojson", result.georef)
+                save_geojson(result.polylines_out, out_dir / f"{stem}_outlines.geojson", result.georef)
             )
-            polygons_path = out_dir / f"{stem}_polygons.geojson"
-            with open(polygons_path, "w", encoding="utf-8") as f:
-                json.dump(rings_to_geojson_dict(result.rings(), result.georef), f)
-            written.append(polygons_path)
         if export.save_dxf:
             # The photo rides along as an IMAGE underlay (written next to
             # the DXF, rectified when georeferenced) so any CAD opens it
             # already under the vectors.
-            dxf_path = save_dxf(result.rings(), result.polylines_out,
+            dxf_path = save_dxf(result.polylines_out,
                                 out_dir / f"{stem}.dxf", result.georef,
                                 image_rgb=result.image)
             if dxf_path is not None:
                 written.append(dxf_path)
         if export.save_svg:
             written.append(
-                save_svg(result.polylines_px, out_dir / f"{stem}_centerlines.svg",
+                save_svg(result.polylines_px, out_dir / f"{stem}_outlines.svg",
                          width=result.width, height=result.height)
             )
         if export.save_geotiff:

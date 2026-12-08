@@ -97,17 +97,17 @@
         <button data-mode="original" class="tbtn" title="Original (2)">Original</button>
         <button data-mode="mask" class="tbtn" title="Mask (3)">Mask</button>
         <button data-mode="skeleton" class="tbtn" title="Skeleton over photo (4)">Skeleton</button>
-        <button data-mode="clean" class="tbtn" title="Clean skeleton — black centerlines on white (5)">Clean</button>
+        <button data-mode="clean" class="tbtn" title="Clean — black bone outlines on white (5)">Clean</button>
       </div>
       <div class="sep"></div>
       <div class="group" id="tools">
         <button data-tool="pan" class="tbtn active" title="Pan (H) — middle/right mouse or Space always pans">✋ Pan</button>
         <button data-tool="brush" class="tbtn" title="Brush (B) — draw bone">🖌 Brush</button>
-        <button data-tool="eraser" class="tbtn" title="Eraser (E) — removes mask; in Skeleton/Clean view removes centerlines">◻ Eraser</button>
+        <button data-tool="eraser" class="tbtn" title="Eraser (E) — removes mask; in Skeleton/Clean view removes bone outlines">◻ Eraser</button>
         <button data-tool="pen" class="tbtn" title="Line pen (P) — click to place points, double-click or Enter to finish. Snaps to existing lines (green ring) so joins are exact">✒ Line</button>
         <button data-tool="node" class="tbtn" title="Nodes (N) — drag a point to move it; double-click a line to insert a point; click a line then Del removes it; drag a rectangle over points to select many, then Del">◈ Nodes</button>
-        <button data-tool="select" class="tbtn" title="Select component (S) — click a blob (or a centerline in Skeleton/Clean view), then Delete">⬚ Select</button>
-        <button data-tool="keep" class="tbtn" title="Keep area (K) — drag a rectangle around the skeleton; everything OUTSIDE it is deleted (centerlines in Skeleton/Clean view, mask in the other views). Ctrl+Z undoes, Apply edits saves">⛶ Keep</button>
+        <button data-tool="select" class="tbtn" title="Select component (S) — click a blob (or a bone outline in Skeleton/Clean view), then Delete">⬚ Select</button>
+        <button data-tool="keep" class="tbtn" title="Keep area (K) — drag a rectangle around the skeleton; everything OUTSIDE it is deleted (bone outlines in Skeleton/Clean view, mask in the other views). Ctrl+Z undoes, Apply edits saves">⛶ Keep</button>
         <button data-tool="gcp" class="tbtn" title="Georeference (G) — click 3+ points on the photo, enter their surveyed E/N, Apply">🌍 GCP</button>
         <button data-tool="sam" class="tbtn" title="SAM prompt (M) — click=include, Shift+click=exclude, drag=box. Any feature, not just bones.">🪄 Sam</button>
       </div>
@@ -208,7 +208,7 @@
       <div id="emptystate">
         <div class="big">🦴</div>
         <div>Open an image (or drop it here), then <b>Run inference</b>.</div>
-        <div class="hint">Wheel = zoom (zoom in past 100% to edit at full resolution) · drag / middle mouse / Space = pan · B brush · E eraser · P line pen · N nodes · X cut a centerline · J join two ends · S select+Delete · Ctrl+Z undo</div>
+        <div class="hint">Wheel = zoom (zoom in past 100% to edit at full resolution) · drag / middle mouse / Space = pan · B brush · E eraser · P line pen · N nodes · X cut an outline · J join two ends · S select+Delete · Ctrl+Z undo</div>
       </div>
     </div>
 
@@ -269,8 +269,7 @@
         <div class="checkgrid">
           <label class="check"><input id="sitephotos" type="checkbox" checked> Photos</label>
           <label class="check"><input id="sitelabels" type="checkbox" checked> Labels</label>
-          <label class="check" title="The bone drawing exactly as in BoneSeg's Skeleton view — one line along every bone's edge"><input id="sitecenter" type="checkbox" checked> Bone lines</label>
-          <label class="check" title="Both edges of the model's thin stroke (a double line) — only for checking the raw mask"><input id="siteoutlines" type="checkbox"> Mask edges</label>
+          <label class="check" title="The bone drawing exactly as in BoneSeg's Skeleton view — one outline along every bone's edge"><input id="sitecenter" type="checkbox" checked> Bone outlines</label>
         </div>
         <label class="lbl">Photo opacity</label>
         <input id="siteopacity" type="range" min="0.1" max="1" step="0.05" value="1">

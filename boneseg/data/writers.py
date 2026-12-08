@@ -214,7 +214,7 @@ def save_geojson(
     out_path: Path,
     georef: GeoRef | None,
 ) -> Path:
-    """Write centerline polylines as a GeoJSON FeatureCollection.
+    """Write the bone outlines (the drawing) as a GeoJSON FeatureCollection.
 
     Coordinates must already be in output space (geo or QGIS-pixel); this
     function only serializes.
@@ -308,20 +308,18 @@ def _embed_dxf_photo(doc, msp, image_rgb: np.ndarray,
 
 
 def save_dxf(
-    rings: Sequence[Polyline],
-    centerlines: Sequence[Polyline],
+    lines: Sequence[Polyline],
     out_path: Path,
     georef: GeoRef | None,
     image_rgb: np.ndarray | None = None,
 ) -> Path | None:
-    """Write outlines + centerlines as a DXF for direct CAD ingestion.
+    """Write the bone outlines as a DXF for direct CAD ingestion.
 
-    Same layer convention as predict.py:
-      BONE_CENTERLINE — open LWPOLYLINEs: the bone drawing (one smoothed
-                        line along every bone edge, as in the Skeleton view)
-      BONE_OUTLINE    — closed LWPOLYLINEs: both edges of the model's thin
-                        stroke (a double line), switched off — for checking
-      PHOTO           — the photo as an IMAGE underlay (optional, when
+    Layers:
+      BONE_OUTLINE — the bone drawing: one smoothed line along every bone
+                     edge, as in the Skeleton view. A line that comes back to
+                     its start is written as a closed LWPOLYLINE.
+      PHOTO        — the photo as an IMAGE underlay (optional, when
                         ``image_rgb`` is given; rectified when georeferenced)
 
     Coordinates are identical to the GeoJSON outputs (input CRS when
@@ -335,12 +333,10 @@ def save_dxf(
         return None
 
     doc = ezdxf.new(dxfversion="R2010")
-    # The model draws each bone's contour as a thin (~2 px) stroke: its
-    # CENTERLINE is the drawing seen in BoneSeg's Skeleton view; the
-    # OUTLINE layer holds both edges of that stroke (a double line), kept
-    # for checking but switched off so CAD opens showing the drawing.
-    doc.layers.add("BONE_OUTLINE", color=3).off()      # green
-    doc.layers.add("BONE_CENTERLINE", color=4)   # cyan
+    # Files before v1.2 had BONE_CENTERLINE for the drawing and BONE_OUTLINE
+    # for both edges of the model's stroke (a double line). The double line
+    # is gone; the drawing now carries the name an archaeologist expects.
+    doc.layers.add("BONE_OUTLINE", color=4)   # cyan
     doc.header["$INSUNITS"] = 6 if georef is not None else 0  # 6 = meters
     msp = doc.modelspace()
 
@@ -352,12 +348,12 @@ def save_dxf(
         except Exception:
             logger.exception("DXF photo underlay failed (vectors unaffected)")
 
-    for ring in rings:
-        if len(ring) >= 3:
-            msp.add_lwpolyline(ring, close=True, dxfattribs={"layer": "BONE_OUTLINE"})
-    for line in centerlines:
-        if len(line) >= 2:
-            msp.add_lwpolyline(line, close=False, dxfattribs={"layer": "BONE_CENTERLINE"})
+    for line in lines:
+        if len(line) < 2:
+            continue
+        closed = len(line) > 3 and tuple(line[0]) == tuple(line[-1])
+        msp.add_lwpolyline(line[:-1] if closed else line, close=closed,
+                           dxfattribs={"layer": "BONE_OUTLINE"})
 
     doc.saveas(str(out_path))
     return out_path
@@ -371,7 +367,7 @@ def save_svg(
     stroke: str = "#111111",
     stroke_width: float = 1.5,
 ) -> Path:
-    """Write centerlines as an SVG sized to the source image.
+    """Write the bone outlines as an SVG sized to the source image.
 
     Expects PIXEL coordinates (Y down). The viewBox matches the image, so
     the drawing overlays the photo 1:1 in Illustrator/Inkscape.

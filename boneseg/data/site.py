@@ -10,8 +10,8 @@ Sources (any mix, picked by the user):
     transform places them; their vectors are looked up in the export
     folder(s) by file name.
   * **Export folders / files** — what the Export button wrote per grave:
-    ``<stem>_polygons.geojson`` / ``<stem>_centerlines.geojson`` and/or
-    ``<stem>.dxf``, plus the photo as ``<stem>_photo.tif`` (GeoTIFF) or the
+    ``<stem>_outlines.geojson`` (``<stem>_centerlines.geojson`` before v1.2)
+    and/or ``<stem>.dxf``, plus the photo as ``<stem>_photo.tif`` (GeoTIFF) or the
     DXF's IMAGE underlay. Picking ANY file of such a folder means "this
     grave".
   * **Folders** — every photo and every export found inside (optionally
@@ -204,8 +204,10 @@ def _walk(root: Path, max_depth: int):
 def _export_kind(fn: str) -> tuple[str, str] | None:
     """(kind, stem) for a file the Export button writes, else None."""
     low = fn.lower()
-    for suffix, kind in (("_polygons.geojson", "polygons"),
-                         ("_centerlines.geojson", "centerlines"),
+    # The bone drawing: _outlines since v1.2, _centerlines before. Older
+    # _polygons files hold only the mask edges (a double line) — not used.
+    for suffix, kind in (("_outlines.geojson", "lines"),
+                         ("_centerlines.geojson", "lines"),
                          ("_photo.tif", "photo_tif"), ("_photo.tiff", "photo_tif")):
         if low.endswith(suffix):
             return kind, fn[: -len(suffix)]
@@ -215,7 +217,7 @@ def _export_kind(fn: str) -> tuple[str, str] | None:
 
 
 def index_exports(root: Path | None, max_depth: int = 4) -> dict[str, dict]:
-    """norm-stem -> {"stem", "dir", "polygons", "centerlines", "dxf",
+    """norm-stem -> {"stem", "dir", "lines", "dxf",
     "photo_tif"} for every per-grave export below ``root``.
 
     When the same grave was exported to several folders the newest export
@@ -238,13 +240,13 @@ def index_exports(root: Path | None, max_depth: int = 4) -> dict[str, dict]:
             kind, stem = k
             local.setdefault(_norm(stem), {"stem": stem, "dir": str(d)})[kind] = str(d / fn)
         for key, ent in local.items():
-            if "dxf" in ent and not ({"polygons", "centerlines", "photo_tif"} & ent.keys()) \
+            if "dxf" in ent and not ({"lines", "photo_tif"} & ent.keys()) \
                     and key != _norm(d.name):
                 continue  # a loose DXF, not a per-grave export
-            if not ({"polygons", "centerlines", "dxf"} & ent.keys()):
+            if not ({"lines", "dxf"} & ent.keys()):
                 continue
             ent["mtime"] = max(Path(p).stat().st_mtime for k2, p in ent.items()
-                               if k2 in ("polygons", "centerlines", "dxf", "photo_tif"))
+                               if k2 in ("lines", "dxf", "photo_tif"))
             old = found.get(key)
             if old is None or ent["mtime"] > old["mtime"]:
                 found[key] = ent
@@ -272,20 +274,26 @@ def _read_geojson(path: Path) -> tuple[list[Polyline], str | None]:
     return out, (None if not crs or str(crs).startswith("pixel") else _crs_key(str(crs)))
 
 
-def _read_dxf(path: Path) -> tuple[list[Polyline], list[Polyline]]:
+def _read_dxf(path: Path) -> list[Polyline]:
+    """The bone drawing of a per-grave DXF. Before v1.2 it was the layer
+    BONE_CENTERLINE (BONE_OUTLINE then held the mask edges, a double line,
+    which is skipped); since v1.2 it is BONE_OUTLINE."""
     import ezdxf
 
     doc = ezdxf.readfile(str(path))
-    rings: list[Polyline] = []
+    ents = [e for e in doc.modelspace().query("LWPOLYLINE") if e.dxf.layer.upper() != "PHOTO"]
+    old = any(e.dxf.layer.upper() == "BONE_CENTERLINE" for e in ents)
     lines: list[Polyline] = []
-    for e in doc.modelspace().query("LWPOLYLINE"):
-        if e.dxf.layer.upper() == "PHOTO":
+    for e in ents:
+        if old and e.dxf.layer.upper() != "BONE_CENTERLINE":
             continue
         pts = [(float(p[0]), float(p[1])) for p in e.get_points()]
         if len(pts) < 2:
             continue
-        (rings if e.closed else lines).append(pts)
-    return rings, lines
+        if e.closed:
+            pts.append(pts[0])
+        lines.append(pts)
+    return lines
 
 
 def _dxf_image(path: Path) -> tuple[str, list[float]] | None:
@@ -330,24 +338,19 @@ def load_vectors(vec: dict, georef: GeoRef | None, notes: list[str]
 
     Pixel-space exports (written before the photo got its GCPs) are mapped
     through the photo's georeference: export pixel space is (x, -y)."""
+    # ``rings`` (mask edges) are no longer drawn or exported; kept empty so
+    # callers keep their shape.
     rings: list[Polyline] = []
     lines: list[Polyline] = []
     crs: str | None = None
-    if vec.get("polygons") or vec.get("centerlines"):
-        if vec.get("polygons"):
-            rings, crs = _read_geojson(Path(vec["polygons"]))
-        if vec.get("centerlines"):
-            lines, c2 = _read_geojson(Path(vec["centerlines"]))
-            crs = crs or c2
+    if vec.get("lines"):
+        lines, crs = _read_geojson(Path(vec["lines"]))
     elif vec.get("dxf"):
-        rings, lines = _read_dxf(Path(vec["dxf"]))
+        lines = _read_dxf(Path(vec["dxf"]))
 
-    if not rings and not lines:
+    if not lines:
         return [], [], None, False
-    # Exports before 2026-10 traced raw pixel edges (zig-zag in CAD).
-    from boneseg.postprocessing.vectorize import smooth_staircase_ring
-    rings = [smooth_staircase_ring(r) for r in rings]
-    if not _looks_pixel(rings + lines):
+    if not _looks_pixel(lines):
         return rings, lines, crs, True
     if georef is None:
         return rings, lines, None, False
@@ -387,7 +390,7 @@ def _new_grave(name: str, stem: str) -> dict:
 
 def _grave_from_export(ent: dict) -> dict:
     g = _new_grave(ent["stem"].rstrip(" "), ent["stem"])
-    g["vec"] = {k: ent[k] for k in ("polygons", "centerlines", "dxf", "dir") if k in ent}
+    g["vec"] = {k: ent[k] for k in ("lines", "dxf", "dir") if k in ent}
     if ent.get("photo_tif"):
         g["photo"], g["photo_kind"] = ent["photo_tif"], "file"
     elif ent.get("dxf"):
@@ -451,7 +454,7 @@ def collect_graves(sources: list[str], vec_dir: str | None, recursive: bool) -> 
         ent = lookup.get(key)
         if ent is not None:
             used.add(key)
-            g["vec"] = {k: ent[k] for k in ("polygons", "centerlines", "dxf", "dir") if k in ent}
+            g["vec"] = {k: ent[k] for k in ("lines", "dxf", "dir") if k in ent}
         graves.append(g)
     for key, ent in sorted(exports.items()):
         if key not in used:
@@ -911,7 +914,7 @@ def _site_graves(graves: list[dict], site_crs: str | None, current: dict | None,
     return out
 
 
-def _write_dxf(recs: list[dict], out: Path, want_rings: bool, want_lines: bool) -> Path:
+def _write_dxf(recs: list[dict], out: Path, want_lines: bool) -> Path:
     import ezdxf
 
     doc = ezdxf.new(dxfversion="R2010")
@@ -943,19 +946,16 @@ def _write_dxf(recs: list[dict], out: Path, want_rings: bool, want_lines: bool) 
             ent.dxf.flags = ent.dxf.flags | 8
     for r in recs:
         color = _ACI_COLORS[r["index"] % len(_ACI_COLORS)]
-        lo, lc = _layer_name(r["name"], "MASK_EDGE"), _layer_name(r["name"], "LINES")
-        r_lines = want_lines or r["edited_lines"]
-        for ln, want in ((lo, want_rings), (lc, r_lines)):
-            if want and ln not in doc.layers:
-                doc.layers.add(ln, color=color)
-        if want_rings:
-            for ring in r["rings"]:
-                if len(ring) >= 3:
-                    msp.add_lwpolyline(ring, close=True, dxfattribs={"layer": lo})
-        if r_lines:
+        lc = _layer_name(r["name"], "OUTLINES")
+        if want_lines or r["edited_lines"]:
+            if lc not in doc.layers:
+                doc.layers.add(lc, color=color)
             for line in r["lines"]:
-                if len(line) >= 2:
-                    msp.add_lwpolyline(line, close=False, dxfattribs={"layer": lc})
+                if len(line) < 2:
+                    continue
+                closed = len(line) > 3 and tuple(line[0]) == tuple(line[-1])
+                msp.add_lwpolyline(line[:-1] if closed else line, close=closed,
+                                   dxfattribs={"layer": lc})
     # Without an initial view CAD opens at 0,0 — a blank screen for a plan
     # sitting at E 305789 / N 4985076.
     pts = np.asarray([q[:2] for r in recs for pl in r["rings"] + r["lines"]
@@ -969,9 +969,9 @@ def _write_dxf(recs: list[dict], out: Path, want_rings: bool, want_lines: bool) 
 
 
 def _write_gpkg(recs: list[dict], out: Path, site_crs: str | None,
-                want_rings: bool, want_lines: bool) -> list[Path]:
-    """GeoPackage with three layers (``bone_lines``, ``mask_edges``,
-    ``photo_footprints``; attribute ``grave``) + one GeoTIFF per photo."""
+                want_lines: bool) -> list[Path]:
+    """GeoPackage with two layers (``bone_outlines``, ``photo_footprints``;
+    attribute ``grave``) + one GeoTIFF per photo."""
     import geopandas as gpd
     from shapely.geometry import LineString, Polygon
 
@@ -979,13 +979,10 @@ def _write_gpkg(recs: list[dict], out: Path, site_crs: str | None,
         out.unlink()
     written = [out]
     layers = []
-    if want_rings:
-        layers.append(("mask_edges", [(r["name"], Polygon(ring)) for r in recs
-                                     for ring in r["rings"] if len(ring) >= 4]))
     lines_rows = [(r["name"], LineString(l)) for r in recs
                   if want_lines or r["edited_lines"] for l in r["lines"] if len(l) >= 2]
     if lines_rows:
-        layers.append(("bone_lines", lines_rows))
+        layers.append(("bone_outlines", lines_rows))
     layers.append(("photo_footprints", [(r["name"], Polygon(r["footprint"])) for r in recs
                                          if r["footprint"]]))
     n = 0
@@ -1024,7 +1021,7 @@ _BAR_LENGTHS = (0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000)
 
 
 def _write_pdf(recs: list[dict], out: Path, site_crs: str | None, title: str,
-               want_rings: bool, want_lines: bool, labels: bool) -> Path:
+               want_lines: bool, labels: bool) -> Path:
     """One-page A3 landscape site plan at an exact standard scale."""
     import matplotlib
     matplotlib.use("Agg")
@@ -1069,12 +1066,8 @@ def _write_pdf(recs: list[dict], out: Path, site_crs: str | None, title: str,
     lw = 0.35 if scale <= 100 else 0.25
     for r in recs:
         color = _HEX_COLORS[r["index"] % len(_HEX_COLORS)] if with_photos else "black"
-        if want_rings:   # mask edges: a checking aid, drawn thin and grey
-            for ring in r["rings"]:
-                a = np.asarray(ring)
-                ax.plot(a[:, 0], a[:, 1], color="#888", lw=lw * 0.5, zorder=2)
         if want_lines or r["edited_lines"]:
-            # The bone lines ARE the drawing (BoneSeg's Skeleton view).
+            # The bone outlines ARE the drawing (BoneSeg's Skeleton view).
             for line in r["lines"]:
                 a = np.asarray(line)
                 ax.plot(a[:, 0], a[:, 1], color=color, lw=lw, zorder=3)
@@ -1108,7 +1101,7 @@ def _write_pdf(recs: list[dict], out: Path, site_crs: str | None, title: str,
                   arrowprops=dict(arrowstyle="-|>", lw=1.2, color="black", mutation_scale=14))
     page.text(nx, ny + 15, "N", fontsize=10, ha="center", fontweight="bold")
     meta = [f"Coordinate system: {site_crs or 'local (no EPSG)'}",
-            f"Vectors: {', '.join(v for v, w in (('bone lines', want_lines), ('mask edges', want_rings)) if w) or '—'}"
+            f"Vectors: {'bone outlines' if want_lines else '—'}"
             + ("; photos rectified" if with_photos else ""),
             f"BoneSeg Studio · {date.today().isoformat()}"]
     for k, line in enumerate(meta):
@@ -1121,7 +1114,7 @@ def _write_pdf(recs: list[dict], out: Path, site_crs: str | None, title: str,
 
 def export_site(graves: list[dict], out_base: str, site_crs: str | None,
                 formats: list[str], current: dict | None = None,
-                photos: bool = True, outlines: bool = False, centerlines: bool = True,
+                photos: bool = True, lines: bool = True,
                 labels: bool = True, title: str = "") -> dict:
     """Write the chosen site exports next to ``out_base`` (extension ignored):
     ``.dxf`` (CAD), ``.gpkg`` + GeoTIFFs (GIS), ``.pdf`` (A3 plan)."""
@@ -1129,8 +1122,8 @@ def export_site(graves: list[dict], out_base: str, site_crs: str | None,
     if base.suffix.lower() in (".dxf", ".gpkg", ".pdf"):
         base = base.with_suffix("")
     base.parent.mkdir(parents=True, exist_ok=True)
-    if not (outlines or centerlines or photos):
-        raise ValueError("Nothing selected: turn on bone lines, mask edges or photos.")
+    if not (lines or photos):
+        raise ValueError("Nothing selected: turn on bone outlines or photos.")
     formats = [f for f in formats if f in ("dxf", "gpkg", "pdf")]
     if not formats:
         raise ValueError("Choose at least one export format.")
@@ -1143,14 +1136,14 @@ def export_site(graves: list[dict], out_base: str, site_crs: str | None,
         recs = _site_graves(graves, site_crs, current, photos, 3000)
         n_graves = len(recs)
         if "dxf" in formats:
-            written.append(str(_write_dxf(recs, Path(f"{base}.dxf"), outlines, centerlines)))
+            written.append(str(_write_dxf(recs, Path(f"{base}.dxf"), lines)))
         if "gpkg" in formats:
             written += [str(p) for p in _write_gpkg(recs, Path(f"{base}.gpkg"), site_crs,
-                                                    outlines, centerlines)]
+                                                    lines)]
     if "pdf" in formats:
         recs = _site_graves(graves, site_crs, current, photos, 1600)
         n_graves = len(recs)
         written.append(str(_write_pdf(recs, Path(f"{base}.pdf"), site_crs, title,
-                                      outlines, centerlines, labels)))
+                                      lines, labels)))
     logger.info("Site export: %d graves -> %s", n_graves, ", ".join(written))
     return {"files": written, "graves": n_graves, "folder": str(base.parent)}

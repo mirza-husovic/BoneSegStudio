@@ -179,6 +179,15 @@ class BonePipeline:
         )
 
         t0 = time.time()
+        crt = getattr(self.engine, "last_combo", None)
+        if crt is not None and crt["prob"] is prob and abs(settings.sam_threshold - crt["sam_thr"]) > 1e-6:
+            # Model 2 with a new SAM 3 threshold: rebuild the outlines from the cached
+            # SAM 3 candidates (no second SAM 3 pass). The stroke map is updated IN
+            # PLACE so the caller's cached prob stays the same object.
+            from boneseg.inference.combo import build_combo
+            out, info = build_combo(crt["cache"], settings.sam_threshold)
+            np.copyto(prob, out)
+            crt.update(info)
         if settings.threshold_mode == "adaptive":
             mask = adaptive_threshold_and_clean(
                 prob,
@@ -196,7 +205,6 @@ class BonePipeline:
         if settings.split_wide:
             from boneseg.postprocessing.cleanup import split_wide_bands
             mask = split_wide_bands(mask, factor=settings.split_wide_factor)
-        crt = getattr(self.engine, "last_combo", None)
         if crt is not None and crt["prob"] is prob:
             return self._assemble_combo(source_path, image, georef, prob, mask, settings, crt,
                                         inference_seconds, t0)
@@ -477,7 +485,8 @@ class BonePipeline:
             inference_seconds=inference_seconds,
             postprocess_seconds=time.time() - t0,
         )
-        result.stats["combo"] = dict(objects=crt["objects"], bones=crt["bones"], uncertain=crt["uncertain"])
+        result.stats["combo"] = dict(objects=crt["objects"], bones=crt["bones"], uncertain=crt["uncertain"],
+                                     sam_threshold=crt["sam_thr"])
         logger.info("Model 2 result: %d outlines (threshold %.2f)", len(polylines_px), cut)
         return result
 

@@ -46,6 +46,8 @@ SAM3_ID = "facebook/sam3"
 
 WORK = 2048            # working resolution (long side) for SAM 3 and the outline geometry
 IMG = 1008             # SAM 3 input size
+SAM_MIN = 0.2          # lowest SAM 3 threshold the UI offers: candidates down to it are kept,
+                       # so changing the threshold needs no second SAM 3 pass
 SAM_THR = 0.4          # instance score threshold (gave the test AP50 0.456)
 GROW_PX = 1            # SAM 3 masks sit ~0.7 px inside the bone on average
 SNAP_R = 6.0           # how far (px) an outline point may move to the Model 1 ridge
@@ -365,8 +367,6 @@ def predict_combo(
 
     ``predict_unet(model, img, progress_cb)`` runs Model 1 at full resolution (no TTA,
     the setting Model 2 was evaluated with)."""
-    from skimage.segmentation import expand_labels
-
     def sub(a, b):
         return (lambda f: progress_cb(a + (b - a) * f)) if progress_cb else None
 
@@ -379,7 +379,7 @@ def predict_combo(
     m, te = get_sam3(device)
     if progress_cb:
         progress_cb(0.02)
-    lab = _combine(_raw_predictions(m, te, rgb, device, SAM_THR, sub(0.02, 0.62)), SAM_THR, (h, w))
+    cands = _raw_predictions(m, te, rgb, device, SAM_MIN, sub(0.02, 0.62))
 
     p7 = predict_unet(unet, img_rgb, sub(0.62, 0.95))
     k = max(1, int(round(H / h)))
@@ -388,6 +388,25 @@ def predict_combo(
     p7 = cv2.resize(p7, (w, h), interpolation=cv2.INTER_AREA)
     p7[~valid] = 0
 
+    cache = dict(cands=cands, p7=p7, valid=valid, full=(H, W), work=(h, w))
+    out, info = build_combo(cache, SAM_THR)
+    if progress_cb:
+        progress_cb(1.0)
+    return out, info
+
+
+def build_combo(cache: dict, sam_thr: float) -> tuple[np.ndarray, dict]:
+    """SAM 3 candidates (cached) -> objects at ``sam_thr`` -> snapped outlines -> stroke map.
+
+    Cheap compared to SAM 3 itself (a few seconds), so the UI can re-run it when
+    the SAM 3 threshold changes."""
+    from skimage.segmentation import expand_labels
+
+    H, W = cache["full"]
+    h, w = cache["work"]
+    p7, valid = cache["p7"], cache["valid"]
+    sam_thr = max(float(sam_thr), SAM_MIN)
+    lab = _combine(cache["cands"], sam_thr, (h, w))
     lab[~valid] = 0
     lab = expand_labels(lab, GROW_PX)
     obs = _bone_outlines(lab, p7, valid)
@@ -412,8 +431,8 @@ def predict_combo(
             p = np.c_[(xy[:, 0] + 0.5) * sx - 0.5, (xy[:, 1] + 0.5) * sy - 0.5]
             cv2.polylines(out, [np.round(p * 4).astype(np.int32)], cl, float(val), STROKE_PX, cv2.LINE_8, shift=2)
             lines.append((p, cl, val))
-    if progress_cb:
-        progress_cb(1.0)
-    info = dict(objects=int(lab.max()), bones=len(layers["bones"]), uncertain=len(layers["uncertain"]), lines=lines)
-    logger.info("Model 2: %d SAM 3 objects -> %d bone outlines, %d uncertain", info["objects"], info["bones"], info["uncertain"])
+    info = dict(objects=int(lab.max()), bones=len(layers["bones"]), uncertain=len(layers["uncertain"]), lines=lines,
+                sam_thr=sam_thr, cache=cache)
+    logger.info("Model 2 (SAM 3 threshold %.2f): %d objects -> %d bone outlines, %d uncertain",
+                sam_thr, info["objects"], info["bones"], info["uncertain"])
     return out, info

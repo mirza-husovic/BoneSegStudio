@@ -39,6 +39,10 @@
 
     <section>
       <div class="sect-title">Segmentation</div>
+      <div id="samthrrow" hidden>
+        <label class="lbl" title="Model 2: how sure SAM 3 must be that an object is a bone. Lower = more bones found, but also more stones and false outlines. 0.40 = the tested setting. Changes apply with Apply settings, without re-running inference.">SAM 3 threshold <span id="stval" class="val"></span></label>
+        <input id="samthr" type="range" min="0.20" max="0.80" step="0.05">
+      </div>
       <label class="lbl">Threshold <span id="thval" class="val"></span></label>
       <input id="threshold" type="range" min="0.05" max="0.95" step="0.05">
       <label class="lbl"><input id="adaptive" type="checkbox"> Adaptive threshold <span class="hint">(split touching bones)</span></label>

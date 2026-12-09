@@ -1763,6 +1763,10 @@ function slider(id, valId, fmt = (v) => v) {
   };
 }
 const thresholdSl = slider("#threshold", "#thval");
+const samThrSl = slider("#samthr", "#stval", (v) => parseFloat(v).toFixed(2));
+/* The SAM 3 threshold only exists for Model 2. */
+function syncModelUi() { $("#samthrrow").hidden = $("#modelsel").value !== "model2"; }
+$("#modelsel").addEventListener("change", syncModelUi);
 const minCompSl = slider("#mincomp", "#mcval", (v) => `${v} px`);
 const erodeSl = slider("#erode", "#erval", (v) => (v > 0 ? `${v} px` : "off"));
 const pruneSl = slider("#prune", "#prval", (v) => `${v} px`);
@@ -1793,6 +1797,7 @@ function ppSettings() {
     adaptive: adaptiveCb.checked,
     adaptive_floor: adaptiveFloorSl.get(),
     split_wide: $("#splitwide").checked,
+    sam_threshold: samThrSl.get(),
   };
 }
 
@@ -2906,7 +2911,9 @@ async function init() {
   adaptiveCb.checked = !!st.defaults.adaptive;
   adaptiveFloorSl.set(st.defaults.adaptive_floor ?? 0.30);
   $("#splitwide").checked = !!st.defaults.split_wide;
+  samThrSl.set(st.defaults.sam_threshold ?? 0.4);
   syncAdaptiveUi();
+  syncModelUi();
   opacitySl.set(st.defaults.opacity);
   S.opacity = st.defaults.opacity;
   $("#outdir").value = st.defaults.out_dir;

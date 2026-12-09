@@ -110,6 +110,11 @@ class PostprocessSettings:
     # postprocessing.cleanup.split_wide_bands). Off by default: it can
     # double a single line where the model was merely unsure.
     split_wide: bool = False
+
+    # Model 2 only: SAM 3 confidence needed for an object to become a bone
+    # outline (0.4 = the evaluated setting). Changing it reuses the cached
+    # SAM 3 candidates, so it needs no new inference.
+    sam_threshold: float = 0.4
     split_wide_factor: float = 1.5
 
     # Skeletonization

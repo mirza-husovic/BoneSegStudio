@@ -1,13 +1,10 @@
 """Vectorization: skeleton graph -> smoothed polylines, mask -> outline rings.
 
-Spline smoothing is the same algorithm as predict.py (splprep with a
-length-scaled ``s``, pre-thinned by keeping every Kth medial-axis point).
-One deliberate refinement: the spline is always fitted in PIXEL space and
-the smoothed points are mapped to geo coordinates afterwards. For plain
-images this is bit-identical to predict.py; for georeferenced inputs it
-makes the smoothing strength independent of the CRS units (predict.py fitted
-in geo space, where a residual budget tuned for pixels over-smooths
-meter-scale coordinates).
+Spline smoothing: splprep with a length-scaled ``s``, pre-thinned by keeping
+every Kth skeleton point. The spline is always fitted in PIXEL space and the
+smoothed points are mapped to geo coordinates afterwards, which keeps the
+smoothing strength independent of the CRS units (a residual budget tuned for
+pixels would over-smooth meter-scale coordinates).
 """
 
 from __future__ import annotations
@@ -73,8 +70,7 @@ def graph_to_polylines_px(
         if len(coords) < 2:
             continue
         if len(coords) <= 8:
-            # Too few points for a stable spline fit. predict.py dropped
-            # these edges outright, but here pruning has already filtered
+            # Too few points for a stable spline fit. Pruning has already filtered
             # noise upstream, and hand-painted short strokes must survive:
             # keep the raw pixel chain so the exported vectors contain
             # every edge the skeleton view shows.
@@ -107,7 +103,7 @@ def rasterize_polylines(
     ``thickness=1`` keeps a hand-edited result's ``skeleton`` layer consistent
     with the polylines it was drawn from (skeleton PNG export, the
     mask-unchanged apply path); save_training dilates it to reproduce the
-    UNET_DATASET_FINAL4 stroke profile.
+    training-dataset stroke profile.
     """
     h, w = shape
     img = np.zeros((h, w), dtype=np.uint8)
@@ -139,7 +135,7 @@ def polylines_px_to_output(
     through the exact perspective homography when the GCP fit detected an
     oblique photo (GeoRef.homography), point by point.
     Plain image: Y negated, matching QGIS's placement of an ungeoreferenced
-    raster at world Y = 0..-H (same convention as predict.py).
+    raster at world Y = 0..-H.
     """
     if georef is not None and georef.homography is not None:
         from boneseg.data.georef_fit import apply_homography
@@ -162,8 +158,26 @@ def polylines_px_to_output(
     return [[(x, -y) for x, y in line] for line in polylines_px]
 
 
+def output_to_polylines_px(
+    polylines_out: list[Polyline],
+    georef: GeoRef | None,
+) -> list[Polyline]:
+    """Inverse of :func:`polylines_px_to_output` (reopening an export)."""
+    if georef is not None and georef.homography is not None:
+        from boneseg.data.georef_fit import apply_homography
+        inv = np.linalg.inv(georef.homography)
+        return [[(float(x), float(y)) for x, y in apply_homography(inv, line)]
+                for line in polylines_out if line]
+    if georef is not None and HAS_RASTERIO:
+        inv = ~georef.transform
+        # rasterio.transform.xy() returns pixel CENTRES, hence the half pixel
+        return [[(c - 0.5, r - 0.5) for c, r in (inv * p for p in line)]
+                for line in polylines_out]
+    return [[(x, -y) for x, y in line] for line in polylines_out]
+
+
 # ---------------------------------------------------------------------------
-# Outline polygons (carried over from predict.py's polygons/ output)
+# Outline polygons
 # ---------------------------------------------------------------------------
 def smooth_closed_ring(pts, step: float = 1.0, sigma_steps: float = 1.5,
                        eps_steps: float = 0.2) -> np.ndarray | None:

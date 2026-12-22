@@ -72,6 +72,9 @@
   }
   function openSite() {
     showPanel();
+    if (hasUnappliedEdits()) {
+      toast("The map shows the last applied drawing — click “Apply edits” in the editor to include your latest edits.", "", 8000);
+    }
     loadLeaflet().then(() => {
       if (map) map.invalidateSize();
       // Refresh: the editor grave may have new GCPs or new edits since.

@@ -3,8 +3,8 @@
 Run:
     python app.py                 # opens http://127.0.0.1:7860 in your browser
 
-The app is fully local: the FastAPI server binds to localhost only and no
-data leaves the machine.
+The app is local: the FastAPI server binds to localhost only (unless --host
+says otherwise) and photos and drawings never leave the machine.
 """
 
 from __future__ import annotations

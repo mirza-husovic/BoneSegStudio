@@ -2,8 +2,7 @@
  *
  * One Canvas 2D view for everything: overlay / original / mask / skeleton,
  * with pan+zoom, brush/eraser painting, component select+delete and a
- * dirty-rect undo/redo history. No WebGL, no frameworks — the previous
- * Gradio ImageEditor white-screened on tool switches; this one cannot.
+ * dirty-rect undo/redo history. No WebGL, no frameworks.
  *
  * The mask lives in an offscreen canvas at "edit resolution" (long side
  * capped server-side). Edits are POSTed back as a PNG; the server applies
@@ -1465,8 +1464,7 @@ function finishVecPen(commit) {
 }
 
 async function applyVectorEdits() {
-  if (!S.result) { toast("Run inference first."); return; }
-  if (S.vecPen) finishVecPen(true);
+  if (!S.result) { toast("Run inference first."); return false; }
   setBusy(true);
   try {
     const sum = await apiPost("/api/set_vectors", { polylines: S.vectors || [] });
@@ -1474,8 +1472,10 @@ async function applyVectorEdits() {
     await loadMaskAndSkeleton();
     updateStats();
     toast("Vector edits applied — exports now use your polylines.", "ok");
+    return true;
   } catch (err) {
     toast(`Applying vector edits failed: ${err.message}`, "error", 9000);
+    return false;
   } finally {
     setBusy(false);
   }
@@ -1765,7 +1765,22 @@ function slider(id, valId, fmt = (v) => v) {
 const thresholdSl = slider("#threshold", "#thval");
 const samThrSl = slider("#samthr", "#stval", (v) => parseFloat(v).toFixed(2));
 /* The SAM 3 threshold only exists for Model 2. */
-function syncModelUi() { $("#samthrrow").hidden = $("#modelsel").value !== "model2"; }
+/* Settings that only shape Model 1's line drawing: Model 2 outlines each bone
+ * itself, so they would silently do nothing. */
+const MODEL1_ONLY = ["#ttacb", "#adaptive", "#adaptivefloor", "#mincomp", "#erode",
+                     "#splitwide", "#prune", "#minskel"];
+function syncModelUi() {
+  const m2 = $("#modelsel").value === "model2";
+  $("#samthrrow").hidden = !m2;
+  $("#model2note").hidden = !m2;
+  for (const id of MODEL1_ONLY) {
+    const el = $(id);
+    el.disabled = m2;
+    const row = el.type === "checkbox" ? el.closest("label") : el.previousElementSibling;
+    for (const x of [el, row]) if (x) x.classList.toggle("off", m2);
+  }
+  syncAdaptiveUi();
+}
 $("#modelsel").addEventListener("change", syncModelUi);
 const minCompSl = slider("#mincomp", "#mcval", (v) => `${v} px`);
 const erodeSl = slider("#erode", "#erval", (v) => (v > 0 ? `${v} px` : "off"));
@@ -1777,7 +1792,7 @@ $("#opacity").addEventListener("input", () => { S.opacity = opacitySl.get(); req
 const adaptiveCb = $("#adaptive");
 const adaptiveFloorSl = slider("#adaptivefloor", "#afval");
 function syncAdaptiveUi() {
-  const on = adaptiveCb.checked;
+  const on = adaptiveCb.checked && $("#modelsel").value !== "model2";   // Model 1 only
   // Adaptive replaces the global cutoff: hide the floor row unless it's on,
   // and dim the plain threshold slider so it's clear it no longer applies.
   $("#afloorrow").hidden = !on;
@@ -2071,7 +2086,7 @@ function updateStats() {
 /* Actions: open / infer / postprocess / apply edits                    */
 /* ------------------------------------------------------------------ */
 function confirmDiscardEdits(rebuild = false) {
-  if (S.dirty || S.vecDirty) {
+  if (hasUnappliedEdits()) {
     if (!confirm("You have unapplied edits — they will be lost. Continue?")) return false;
   }
   // A rebuild (inference / Apply settings) starts from the probability map
@@ -2191,15 +2206,76 @@ $("#applyedits").addEventListener("click", async () => {
   }
 });
 
+/* Anything drawn in the browser that the server (and so every export) does
+ * not have yet: mask strokes, outline edits, a line still being drawn. */
+function hasUnappliedEdits() {
+  return !!(S.dirty || S.vecDirty || (S.vecPen && S.vecPen.length > 1));
+}
+window.addEventListener("beforeunload", (e) => {
+  if (hasUnappliedEdits()) { e.preventDefault(); e.returnValue = ""; }
+});
+
+const canvasAlpha = (ctx) =>
+  ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height).data;
+
+/* Pending raster strokes as pixel lists against what the server serves, so
+ * they can be replayed on layers that were reloaded in between. */
+async function stashRasterEdits() {
+  const diff = (cur, base) => {
+    const add = [], rem = [];
+    for (let i = 3; i < cur.length; i += 4) {
+      const c = cur[i] >= 128, b = base[i] >= 128;
+      if (c && !b) add.push(i); else if (!c && b) rem.push(i);
+    }
+    return { add, rem };
+  };
+  const { bitmap } = await fetchBitmap("/api/image/mask.png");
+  const c = document.createElement("canvas");
+  c.width = S.mask.width; c.height = S.mask.height;
+  const base = c.getContext("2d", { willReadFrequently: true });
+  base.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  return {
+    mask: diff(canvasAlpha(S.maskCtx), canvasAlpha(base)),
+    skel: S.hasSkel && hasPendingSkelEdits()
+      ? diff(canvasAlpha(S.skelCtx), canvasAlpha(S.sbaseCtx)) : null,
+  };
+}
+
+function replayRaster(ctx, { add, rem }) {
+  const img = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
+  for (const i of add) { img.data[i - 3] = img.data[i - 2] = img.data[i - 1] = img.data[i] = 255; }
+  for (const i of rem) img.data[i] = 0;
+  ctx.putImageData(img, 0, 0);
+}
+
 async function applyEdits() {
-  if (S.vecDirty) { await applyVectorEdits(); return; }
+  if (S.vecPen) finishVecPen(true);
+  let skelReplayed = false;
+  if (S.vecDirty) {
+    // Outlines first, then the mask strokes on top: applying the outlines
+    // reloads both layers, which used to drop strokes made in the same go.
+    let pending = null;
+    if (S.dirty) {
+      try { pending = await stashRasterEdits(); } catch (err) {
+        toast(`Applying edits failed: ${err.message}`, "error", 9000);
+        return;
+      }
+    }
+    if (!(await applyVectorEdits()) || !pending) return;
+    replayRaster(S.maskCtx, pending.mask);
+    if (pending.skel && S.hasSkel) { replayRaster(S.skelCtx, pending.skel); skelReplayed = true; }
+    S.dirty = true;
+    S.tintDirty = true;
+    S.skelTint = null;
+  }
   if (!S.dirty || !S.result) return;
   setBusy(true);
   try {
     const blob = await new Promise((res) => S.mask.toBlob(res, "image/png"));
     const fd = new FormData();
     fd.append("file", blob, "mask.png");
-    if (S.hasSkel && hasPendingSkelEdits()) {
+    if (S.hasSkel && (skelReplayed || hasPendingSkelEdits())) {
       // Client-side diff: which centerline pixels were added / removed
       // relative to the pristine render of the server's vectors.
       const ew = S.edit.width, eh = S.edit.height;
@@ -2273,7 +2349,7 @@ $("#sitename").addEventListener("input",
 /* ------------------------------------------------------------------ */
 $("#exportbtn").addEventListener("click", async () => {
   if (!S.result) { toast("Nothing to export yet — run inference first."); return; }
-  if (S.dirty) { toast("You have unapplied edits — click “Apply edits” first so the export includes them.", "error", 7000); return; }
+  if (hasUnappliedEdits()) { toast("You have unapplied edits — click “Apply edits” first so the export includes them.", "error", 7000); return; }
   const choices = $$("#exportchoices input:checked").map((c) => c.value);
   setBusy(true);
   try {
@@ -2301,11 +2377,11 @@ $("#exportbtn").addEventListener("click", async () => {
 });
 
 /* ------------------------------------------------------------------ */
-/* Save to training set (staging folder, FINAL4 layout)                 */
+/* Save to training set (staging folder)                 */
 /* ------------------------------------------------------------------ */
 $("#trainbtn").addEventListener("click", async () => {
   if (!S.result) { toast("Run inference first — there is nothing to save."); return; }
-  if (S.dirty) { toast("You have unapplied edits — click “Apply edits” first so the saved mask includes them.", "error", 7000); return; }
+  if (hasUnappliedEdits()) { toast("You have unapplied edits — click “Apply edits” first so the saved mask includes them.", "error", 7000); return; }
   setBusy(true);
   try {
     const res = await apiPost("/api/save_training", {
@@ -2900,7 +2976,8 @@ async function init() {
   $("#device").textContent = st.device;
   const sel = $("#modelsel");
   sel.innerHTML = st.models.map((m) =>
-    `<option value="${m.key}" title="${m.description}">${m.name}</option>`).join("");
+    `<option value="${m.key}" title="${m.description}"${m.unavailable ? " disabled" : ""}>` +
+    `${m.name}${m.unavailable ? ` (${m.unavailable})` : ""}</option>`).join("");
   sel.value = st.model_key;
   $("#ttacb").checked = st.defaults.use_tta;
   thresholdSl.set(st.defaults.threshold);
@@ -2912,7 +2989,6 @@ async function init() {
   adaptiveFloorSl.set(st.defaults.adaptive_floor ?? 0.30);
   $("#splitwide").checked = !!st.defaults.split_wide;
   samThrSl.set(st.defaults.sam_threshold ?? 0.4);
-  syncAdaptiveUi();
   syncModelUi();
   opacitySl.set(st.defaults.opacity);
   S.opacity = st.defaults.opacity;

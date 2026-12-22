@@ -1,6 +1,6 @@
 """Probability-map binarization and mask cleanup.
 
-Identical to predict.py's ``postprocess()``: threshold the sigmoid map, then
+Threshold the sigmoid map, then
 drop connected components smaller than ``min_size`` pixels (speckle noise).
 """
 
@@ -14,8 +14,8 @@ from skimage.morphology import remove_small_objects
 
 # scikit-image 0.26 renamed ``min_size`` (removes objects strictly smaller)
 # to ``max_size`` (removes objects smaller-than-or-equal). Detect which the
-# installed version exposes so we reproduce predict.py's exact behavior
-# (``min_size=N`` drops components with < N pixels) on either version.
+# installed version exposes so ``min_size=N`` drops components with
+# < N pixels on either version.
 _USE_MAX_SIZE = "max_size" in inspect.signature(remove_small_objects).parameters
 
 

@@ -1,9 +1,9 @@
 """Model 2 engine: fine-tuned SAM 3 finds each bone as its own object, Model 1 places its edge.
 
-Pipeline (identical to the standalone prototype ("Crtač v4") that was evaluated on the FINAL7 test graves):
+Pipeline:
 
 1. The photo is resized to a 2048 px working copy.
-2. SAM 3, fine-tuned on bone outlines (test AP50 0.456 vs 0.354 zero-shot), runs on
+2. SAM 3, fine-tuned on bone outlines (AP50 0.456 on the 42 test graves vs 0.354 zero-shot), runs on
    3x3 overlapping tiles + the whole image + a "skull" prompt. Each bone becomes one
    instance mask; masks cut by an inner tile edge and duplicates are dropped.
 3. Model 1 runs at full resolution and gives the bone-edge probability ridge.
@@ -24,8 +24,6 @@ SAM 3 is Meta's model under the SAM License (see models/model2/README.md).
 from __future__ import annotations
 
 import gc
-import os
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable
 
@@ -35,13 +33,12 @@ import torch
 import torch.nn.functional as F
 from scipy import ndimage as ndi
 
+from boneseg.config import MODEL2_WEIGHTS_PATH
 from boneseg.logging_setup import get_logger
 
 logger = get_logger(__name__)
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-DELTA_PATH = Path(os.environ.get("BONESEG_MODEL2_DELTA",
-                                 str(PROJECT_ROOT / "models" / "model2" / "sam3_kosti_best.pt")))
+DELTA_PATH = MODEL2_WEIGHTS_PATH
 SAM3_ID = "facebook/sam3"
 
 WORK = 2048            # working resolution (long side) for SAM 3 and the outline geometry
@@ -65,13 +62,28 @@ _SAM = None            # (model, text embeddings) kept resident: loading costs ~
 
 # --------------------------------------------------------------------------- SAM 3
 def _load_sam3(device: torch.device):
-    from transformers import Sam3Model, Sam3Processor
-
+    if device.type != "cuda":
+        raise RuntimeError("Model 2 needs an NVIDIA GPU (CUDA). Use Model 1 on this computer.")
     if not DELTA_PATH.exists():
         raise FileNotFoundError(f"Model 2 weights not found: {DELTA_PATH}")
-    proc = Sam3Processor.from_pretrained(SAM3_ID)
-    m = Sam3Model.from_pretrained(SAM3_ID, torch_dtype=torch.float16)
-    ck = torch.load(str(DELTA_PATH), map_location="cpu", weights_only=False)
+    try:
+        from transformers import Sam3Model, Sam3Processor
+    except ImportError as exc:
+        raise RuntimeError("Model 2 needs the transformers package: "
+                           "pip install -r requirements-model2.txt") from exc
+
+    def fetch(cls, **kw):
+        # Once downloaded, the base weights load from the local cache with no
+        # network access at all; only the first run contacts Hugging Face.
+        try:
+            return cls.from_pretrained(SAM3_ID, local_files_only=True, **kw)
+        except OSError:
+            logger.info("SAM 3 base weights are not cached yet, downloading from Hugging Face")
+            return cls.from_pretrained(SAM3_ID, **kw)
+
+    proc = fetch(Sam3Processor)
+    m = fetch(Sam3Model, dtype=torch.float16)
+    ck = torch.load(str(DELTA_PATH), map_location="cpu", weights_only=True)
     own = dict(m.named_parameters())
     for name, v in ck["state"].items():
         own[name].data.copy_(v.to(own[name].dtype))

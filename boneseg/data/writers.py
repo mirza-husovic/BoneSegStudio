@@ -1,7 +1,6 @@
-"""Output writers: binary mask raster, overlay PNG, skeleton PNG, GeoJSON, SVG.
+"""Output writers: mask, overlay and skeleton rasters, GeoJSON, DXF, SVG, GeoTIFF.
 
-Coordinate conventions (identical to predict.py so outputs drop into the
-user's existing QGIS workflow):
+Coordinate conventions:
 
   * Georeferenced input  -> GeoJSON in the input CRS (via the affine transform).
   * Plain image          -> GeoJSON in pixel coordinates with Y negated, which
@@ -182,7 +181,6 @@ def render_overlay(
 ) -> np.ndarray:
     """Blend ``color`` over foreground pixels; ``opacity`` in [0, 1].
 
-    Generalizes predict.py's fixed 0.55 blend to an adjustable one.
     Pure function — also used live by the UI opacity slider.
     """
     overlay = img_rgb.copy()

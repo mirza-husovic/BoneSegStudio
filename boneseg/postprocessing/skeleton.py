@@ -1,12 +1,13 @@
 """Skeletonization with branch pruning.
 
-Pipeline (extends predict.py, which used the raw medial axis):
+Pipeline:
 
-  1. ``medial_axis`` of the cleaned binary mask (as in predict.py),
+  1. thin the cleaned binary mask to 1 px (Zhang-Suen by default, medial axis
+     selectable in config.py),
   2. build a topology graph with ``sknw`` (nodes = junctions/endpoints,
      edges = pixel chains between them),
   3. iteratively remove short *terminal* branches (spurs) — these are the
-     medial-axis artifacts caused by small bumps on the outline,
+     thinning artifacts caused by small bumps on the outline,
   4. remove isolated fragments whose total length is below a minimum,
 
 The pruned graph is the single source of truth: both the skeleton image

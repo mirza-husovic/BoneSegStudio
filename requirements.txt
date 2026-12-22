@@ -35,14 +35,14 @@ opencv-python==4.10.0.84
 rasterio==1.4.4
 shapely==2.1.2
 pyproj==3.7.2
-# GeoPackage export (site plan + master file; pulls in pyogrio)
+# GeoPackage export (site plan; pulls in pyogrio)
 geopandas==1.1.3
 
 # --- skeletonization ---
 sknw==0.15
 networkx==3.6.1
 
-# --- DXF export (per grave, master file, site plan) ---
+# --- DXF export (per grave, site plan) ---
 ezdxf==1.4.3
 
 # --- catalog plate PDF (optional, like ezdxf: export skipped if missing) ---

@@ -37,6 +37,15 @@ def _default_model_path() -> Path:
 
 DEFAULT_MODEL_PATH: Path = _default_model_path()
 
+# Model 2 = SAM 3 fine-tuned on bone outlines + Model 1. Only the fine-tuned
+# parameters are in this file; the SAM 3 base weights come from Hugging Face.
+MODEL2_WEIGHTS_PATH: Path = Path(
+    os.environ.get(
+        "BONESEG_MODEL2_DELTA",
+        str(PROJECT_ROOT / "models" / "model2" / "sam3_kosti_best.pt"),
+    )
+)
+
 # Promptable segmentation (walls, stones, any feature the bone-UNet was
 # never trained for) — separate from the bone model, loaded lazily on
 # first use so a missing checkpoint doesn't block the rest of the app.
@@ -65,8 +74,8 @@ SUPPORTED_EXTENSIONS: tuple[str, ...] = (
 # orthophotos (100+ MP) would exhaust browser canvas memory. The Canvas 2D
 # editor handles 4096 comfortably (no WebGL texture budget involved), and
 # edits are applied back to the FULL-resolution mask as a sparse diff —
-# untouched regions keep their original full-res detail. Skeleton
-# centerlines are width-invariant (medial axis), so the edit-resolution cap
+# untouched regions keep their original full-res detail. The outlines are the
+# middle of the stroke, whatever its width, so the edit-resolution cap
 # doesn't degrade the vector deliverable.
 MAX_EDIT_DIM: int = 4096
 
@@ -124,17 +133,17 @@ class PostprocessSettings:
     # "medial_axis" (the original). Measured 0.2 px apart on real data.
     skeleton_algo: str = "skeletonize"
 
-    # Centerline spline smoothing (identical to predict.py)
+    # Centerline spline smoothing
     spline_smooth: float = 100.0    # lower bound for splprep's `s`
     spline_density: int = 4         # resampled points per input point
-    spline_downsample: int = 5      # keep every Kth medial-axis point pre-fit
+    spline_downsample: int = 5      # keep every Kth skeleton point pre-fit
 
 
 @dataclass
 class DisplaySettings:
     """Purely visual parameters — never affect exported geometry."""
 
-    overlay_opacity: float = 0.55   # predict.py blended mask at 0.55
+    overlay_opacity: float = 0.55
     overlay_color: tuple[int, int, int] = (0, 200, 220)  # cyan
 
 

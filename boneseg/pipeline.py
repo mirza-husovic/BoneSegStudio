@@ -11,6 +11,10 @@ The pipeline is split into two stages with different costs:
 :meth:`BonePipeline.export` writes artifacts, and
 :meth:`BonePipeline.process_folder` implements batch mode on top of the same
 two stages.
+
+Naming: "centerline" in this code is the middle line of the stroke a model
+draws along a bone's edge, i.e. the bone OUTLINE that the user interface and
+the exports show.
 """
 
 from __future__ import annotations
@@ -188,6 +192,12 @@ class BonePipeline:
             out, info = build_combo(crt["cache"], settings.sam_threshold)
             np.copyto(prob, out)
             crt.update(info)
+        if crt is not None and crt["prob"] is prob:
+            # The strokes already are finished outlines: only the threshold
+            # applies, the cleanup settings are for Model 1's raw prediction.
+            mask = threshold_and_clean(prob, settings.threshold, 0)
+            return self._assemble_combo(source_path, image, georef, prob, mask, settings, crt,
+                                        inference_seconds, t0)
         if settings.threshold_mode == "adaptive":
             mask = adaptive_threshold_and_clean(
                 prob,
@@ -205,9 +215,6 @@ class BonePipeline:
         if settings.split_wide:
             from boneseg.postprocessing.cleanup import split_wide_bands
             mask = split_wide_bands(mask, factor=settings.split_wide_factor)
-        if crt is not None and crt["prob"] is prob:
-            return self._assemble_combo(source_path, image, georef, prob, mask, settings, crt,
-                                        inference_seconds, t0)
         return self._assemble(
             source_path, image, georef, prob, mask, settings, inference_seconds, time.time() - t0
         )
@@ -405,7 +412,7 @@ class BonePipeline:
             skeleton, graph = apply_centerline_edits(base_skeleton, cl_add, cl_remove)
         else:
             graph = build_skeleton_graph(mask, settings.skeleton_algo)
-            unpruned = graph_to_image(graph, mask.shape)  # full medial axis
+            unpruned = graph_to_image(graph, mask.shape)  # before pruning
             if graph is not None:
                 graph = prune_graph(
                     graph,
@@ -459,9 +466,9 @@ class BonePipeline:
                         inference_seconds, t0) -> PipelineResult:
         """Model 2: its outlines ARE the drawing (one closed line per bone), so they
         become the centerlines verbatim instead of being re-derived from the mask —
-        a medial axis would fuse touching bones into one line. Uncertain outlines
+        thinning would fuse touching bones into one line. Uncertain outlines
         (probably stone) join when the threshold is at or below their value."""
-        cut = settings.adaptive_floor if settings.threshold_mode == "adaptive" else settings.threshold
+        cut = settings.threshold
         polylines_px = []
         for p, closed, val in crt["lines"]:
             if val < cut:

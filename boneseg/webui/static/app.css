@@ -248,3 +248,6 @@ code { background: var(--panel2); padding: 1px 5px; border-radius: 5px; }
    list used to collapse to a 2 px strip on short windows). */
 #siteside > * { flex-shrink: 0; }
 #sitelist { min-height: 60px; resize: vertical; }
+
+/* Settings the selected model does not use */
+.off { opacity: .4; cursor: not-allowed; }

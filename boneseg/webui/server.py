@@ -24,8 +24,11 @@ no science lives in this file.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
+import os
+import tempfile
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -60,11 +63,12 @@ from boneseg.data.georef_fit import (
     write_world_file,
 )
 from boneseg.logging_setup import get_logger
-from boneseg.models import MODEL_REGISTRY
+from boneseg.models import MODEL_REGISTRY, unavailable_reason
 from boneseg.pipeline import BonePipeline, PipelineResult
 from boneseg.postprocessing import (
     carve_mask_by_centerlines,
     count_components,
+    output_to_polylines_px,
     polylines_px_to_output,
     rasterize_polylines,
 )
@@ -414,6 +418,80 @@ def _rasterize_polylines(polylines_px: list, shape: tuple[int, int],
 NO_CACHE = {"Cache-Control": "no-store"}
 
 
+def _file_sha1(path: Path) -> str:
+    h = hashlib.sha1()
+    with open(path, "rb") as f:
+        while chunk := f.read(4 * 1024 * 1024):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+async def _store_upload(file: UploadFile, name: str) -> Path:
+    """Save an uploaded photo under uploads/ without touching another one.
+
+    Cameras reuse file names, and a photo's GCPs live next to it as
+    ``<photo>.gcps.json``. Writing a second DSCF1321.JPG over the first
+    destroyed the first photo and handed its georeference to the second.
+    The same photo opened again keeps its place (and its GCPs); a different
+    photo with a taken name goes to ``uploads/<hash>/<name>``.
+    """
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".upload_", dir=UPLOADS_DIR)
+    tmp = Path(tmp_name)
+    try:
+        h = hashlib.sha1()
+        with os.fdopen(fd, "wb") as f:
+            while chunk := await file.read(4 * 1024 * 1024):
+                h.update(chunk)
+                f.write(chunk)
+        digest = h.hexdigest()
+        for dst in (UPLOADS_DIR / name, UPLOADS_DIR / digest[:12] / name):
+            if not dst.exists():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                tmp.replace(dst)
+                return dst
+            if dst.stat().st_size == tmp.stat().st_size and _file_sha1(dst) == digest:
+                return dst
+        raise HTTPException(500, f"Could not store the upload: {name}")
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _exported_polylines(item_dir: Path, stem: str, georef: GeoRef | None,
+                        mask01: np.ndarray) -> list | None:
+    """The drawing exactly as exported, back in pixel coordinates.
+
+    Re-deriving it from the exported mask would fuse touching bones (Model 2)
+    and undo hand edits. Used only when it still lies on the mask: with GCPs
+    changed since the export the coordinates no longer match the photo.
+    """
+    path = next((p for p in (item_dir / f"{stem}_outlines.geojson",
+                             item_dir / f"{stem}_centerlines.geojson") if p.is_file()), None)
+    if path is None:
+        return None
+    try:
+        feats = json.loads(path.read_text(encoding="utf-8"))["features"]
+        lines = [f["geometry"]["coordinates"] for f in feats
+                 if f["geometry"]["type"] == "LineString"]
+        px = output_to_polylines_px([[(p[0], p[1]) for p in ln] for ln in lines], georef)
+    except Exception:
+        logger.exception("Exported drawing not readable: %s", path)
+        return None
+    pts = np.array([p for ln in px for p in ln], dtype=np.float64)
+    if not len(pts) or not np.isfinite(pts).all():
+        return None
+    h, w = mask01.shape
+    ij = np.round(pts).astype(np.int64)
+    inside = (ij[:, 0] >= 0) & (ij[:, 0] < w) & (ij[:, 1] >= 0) & (ij[:, 1] < h)
+    near = cv2.dilate(mask01, np.ones((9, 9), np.uint8))
+    on_mask = near[ij[inside, 1], ij[inside, 0]].sum() / len(pts)
+    if on_mask < 0.8:
+        logger.warning("Exported drawing does not match the photo any more (%.0f%% on the "
+                       "mask), using the mask: %s", on_mask * 100, path)
+        return None
+    return px
+
+
 # --------------------------------------------------------------------------- #
 # App factory                                                                  #
 # --------------------------------------------------------------------------- #
@@ -475,7 +553,8 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
             "version": __version__,
             "device": state.pipeline.engine.device_info.label,
             "models": [
-                {"key": k, "name": s.display_name, "description": s.description}
+                {"key": k, "name": s.display_name, "description": s.description,
+                 "unavailable": unavailable_reason(s, state.pipeline.engine.device)}
                 for k, s in MODEL_REGISTRY.items()
             ],
             "model_key": config.model_key,
@@ -529,11 +608,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
             if Path(name).suffix.lower() not in SUPPORTED_EXTENSIONS:
                 raise HTTPException(400, f"Unsupported file type: {name}. "
                                          f"Supported: {', '.join(SUPPORTED_EXTENSIONS)}")
-            UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
-            src = UPLOADS_DIR / name
-            with open(src, "wb") as f:
-                while chunk := await file.read(4 * 1024 * 1024):
-                    f.write(chunk)
+            src = await _store_upload(file, name)
 
         _acquire()
         try:
@@ -1031,7 +1106,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         """Save the current photo + corrected mask as a training pair.
 
         Writes into a STAGING folder (not the live dataset) using the exact
-        UNET_DATASET_FINAL4 layout: images/<stem>.png (RGB), masks/<stem>.png
+        training-dataset layout: images/<stem>.png (RGB), masks/<stem>.png
         (L, {0,255}), overlays/<stem>.png, and an update-or-append row in
         dataset_manifest.csv — so a later merge is a plain folder copy.
         """
@@ -1054,7 +1129,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
             mask_path = out_dir / "masks" / f"{stem}.png"
             ov_path = out_dir / "overlays" / f"{stem}.png"
             Image.fromarray(r.image).save(img_path)
-            # FINAL4 mask convention: centerline VECTORS rasterized as 1 px
+            # Dataset mask convention: centerline VECTORS rasterized as 1 px
             # polylines dilated with a 5x5 ellipse ({0,255}, mode L) — this
             # reproduces the measured stroke-width profile of the dataset
             # (median 5.7, p25 4.5, p75 6.0 via distance transform) exactly,
@@ -1096,7 +1171,6 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     @app.post("/api/reveal")
     async def reveal(payload: dict = Body(...)):
         """Open a folder in Windows Explorer (local desktop app convenience)."""
-        import os
         p = Path(str(payload.get("path", "")).strip().strip('"'))
         if not p.exists():
             raise HTTPException(400, f"Path does not exist: {p}")
@@ -1458,6 +1532,13 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                 state.result = state.pipeline.postprocess(
                     src, state.image, state.georef, mask01.astype(np.float32), pp)
                 state.result.stats["edited"] = None
+                drawing = _exported_polylines(item_dir, src.stem, state.georef, mask01)
+                if drawing is not None:
+                    r = state.result
+                    r.polylines_px = drawing
+                    r.polylines_out = polylines_px_to_output(drawing, r.georef)
+                    r.skeleton = rasterize_polylines(drawing, mask01.shape)
+                    state.vectors_locked = True     # keep it verbatim on mask edits
                 state.pp_applied = pp
                 state.mask_version += 1
                 logger.info("Batch item reopened with exported mask: %s", mask_path)

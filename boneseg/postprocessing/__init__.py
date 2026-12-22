@@ -18,6 +18,7 @@ from boneseg.postprocessing.skeleton import (
 from boneseg.postprocessing.vectorize import (
     graph_to_polylines_px,
     mask_to_rings,
+    output_to_polylines_px,
     polylines_px_to_output,
     rasterize_polylines,
 )
@@ -36,6 +37,7 @@ __all__ = [
     "prune_graph",
     "graph_to_polylines_px",
     "mask_to_rings",
+    "output_to_polylines_px",
     "polylines_px_to_output",
     "rasterize_polylines",
 ]

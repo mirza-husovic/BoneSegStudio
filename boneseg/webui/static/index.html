@@ -43,6 +43,7 @@
         <label class="lbl" title="Model 2: how sure SAM 3 must be that an object is a bone. Lower = more bones found, but also more stones and false outlines. 0.40 = the tested setting. Changes apply with Apply settings, without re-running inference.">SAM 3 threshold <span id="stval" class="val"></span></label>
         <input id="samthr" type="range" min="0.20" max="0.80" step="0.05">
       </div>
+      <div id="model2note" class="hint" hidden>Model 2 uses only the two thresholds. An outline that Model 1 rates as stone is left out unless the threshold is 0.45 or lower.</div>
       <label class="lbl">Threshold <span id="thval" class="val"></span></label>
       <input id="threshold" type="range" min="0.05" max="0.95" step="0.05">
       <label class="lbl"><input id="adaptive" type="checkbox"> Adaptive threshold <span class="hint">(split touching bones)</span></label>
@@ -126,7 +127,7 @@
         <button id="delselbtn" class="tbtn" title="Delete selected component (Del)" hidden>🗑 Delete selected</button>
       </div>
       <div class="sep"></div>
-      <button id="applyedits" class="btn primary sm" title="Rebuild skeleton + vectors from your edited mask" disabled>✓ Apply edits</button>
+      <button id="applyedits" class="btn primary sm" title="Save your edits into the result — exports use only applied edits" disabled>✓ Apply edits</button>
       <div class="spacer"></div>
       <span id="zoomlabel" class="hint"></span>
       <button id="fitbtn" class="tbtn" title="Fit to window (F, double-click)">⤢ Fit</button>

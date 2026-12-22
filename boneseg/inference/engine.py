@@ -1,7 +1,7 @@
 """Sliding-window inference engine.
 
-``predict_full`` is a line-for-line port of the validated function in
-``model330b3/predict.py``: reflect-padding so windows cover the edges,
+``predict_full`` is the function the test-set evaluation used:
+reflect-padding so windows cover the edges,
 overlap-averaging of sigmoid probabilities, optional 4-way flip TTA and
 mixed precision on CUDA. Do not "improve" this function without re-running
 the test-set evaluation — its behavior matches the training-time eval.

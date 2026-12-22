@@ -1,6 +1,6 @@
 """Image loading.
 
-Same behavior as ``predict.py``: geo-tagged TIFFs are read with rasterio and
+Geo-tagged TIFFs are read with rasterio and
 keep their affine transform + CRS; everything else (JPG/PNG/plain TIFF) is
 read with PIL and processed in pixel coordinates. rasterio is optional — if
 it is not importable, TIFFs simply fall back to PIL.

@@ -1,0 +1,3 @@
+# Optional: extra packages for Model 2 (fine-tuned SAM 3 + Model 1).
+# Install after requirements.txt. Model 2 needs an NVIDIA GPU.
+transformers==5.15.1

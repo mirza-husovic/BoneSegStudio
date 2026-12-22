@@ -24,10 +24,25 @@ PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
 # downloaded from the releases page. Point the app at them with the
 # BONESEG_MODEL_PATH environment variable, or drop the checkpoint at the
 # default location below.
-DEFAULT_MODEL_PATH: Path = Path(
+def _default_model_path() -> Path:
+    """models/model1/ (since v1.2); installs that followed the v1.1 README keep
+    the checkpoint in models/final7/, which is still found."""
+    env = os.environ.get("BONESEG_MODEL_PATH")
+    if env:
+        return Path(env)
+    new = PROJECT_ROOT / "models" / "model1" / "best_bone_model.pth"
+    old = PROJECT_ROOT / "models" / "final7" / "best_bone_model.pth"
+    return old if (not new.exists() and old.exists()) else new
+
+
+DEFAULT_MODEL_PATH: Path = _default_model_path()
+
+# Model 2 = SAM 3 fine-tuned on bone outlines + Model 1. Only the fine-tuned
+# parameters are in this file; the SAM 3 base weights come from Hugging Face.
+MODEL2_WEIGHTS_PATH: Path = Path(
     os.environ.get(
-        "BONESEG_MODEL_PATH",
-        str(PROJECT_ROOT / "models" / "final7" / "best_bone_model.pth"),
+        "BONESEG_MODEL2_DELTA",
+        str(PROJECT_ROOT / "models" / "model2" / "sam3_kosti_best.pt"),
     )
 )
 
@@ -59,8 +74,8 @@ SUPPORTED_EXTENSIONS: tuple[str, ...] = (
 # orthophotos (100+ MP) would exhaust browser canvas memory. The Canvas 2D
 # editor handles 4096 comfortably (no WebGL texture budget involved), and
 # edits are applied back to the FULL-resolution mask as a sparse diff —
-# untouched regions keep their original full-res detail. Skeleton
-# centerlines are width-invariant (medial axis), so the edit-resolution cap
+# untouched regions keep their original full-res detail. The outlines are the
+# middle of the stroke, whatever its width, so the edit-resolution cap
 # doesn't degrade the vector deliverable.
 MAX_EDIT_DIM: int = 4096
 
@@ -99,6 +114,18 @@ class PostprocessSettings:
     adaptive_offset: float = -0.03  # subtracted from the local mean
     adaptive_floor: float = 0.30    # absolute minimum prob to keep anywhere
 
+    # Split merged strokes: a band wider than split_wide_factor x the
+    # typical stroke is cut along its middle into two lines (see
+    # postprocessing.cleanup.split_wide_bands). Off by default: it can
+    # double a single line where the model was merely unsure.
+    split_wide: bool = False
+
+    # Model 2 only: SAM 3 confidence needed for an object to become a bone
+    # outline (0.4 = the evaluated setting). Changing it reuses the cached
+    # SAM 3 candidates, so it needs no new inference.
+    sam_threshold: float = 0.4
+    split_wide_factor: float = 1.5
+
     # Skeletonization
     prune_branch_px: int = 20       # remove terminal skeleton branches shorter than this
     min_skeleton_px: int = 40       # remove isolated skeleton fragments shorter than this
@@ -106,17 +133,17 @@ class PostprocessSettings:
     # "medial_axis" (the original). Measured 0.2 px apart on real data.
     skeleton_algo: str = "skeletonize"
 
-    # Centerline spline smoothing (identical to predict.py)
+    # Centerline spline smoothing
     spline_smooth: float = 100.0    # lower bound for splprep's `s`
     spline_density: int = 4         # resampled points per input point
-    spline_downsample: int = 5      # keep every Kth medial-axis point pre-fit
+    spline_downsample: int = 5      # keep every Kth skeleton point pre-fit
 
 
 @dataclass
 class DisplaySettings:
     """Purely visual parameters — never affect exported geometry."""
 
-    overlay_opacity: float = 0.55   # predict.py blended mask at 0.55
+    overlay_opacity: float = 0.55
     overlay_color: tuple[int, int, int] = (0, 200, 220)  # cyan
 
 
@@ -143,7 +170,7 @@ class ExportSettings:
 class AppConfig:
     """Top-level bundle handed to the pipeline and the UI."""
 
-    model_key: str = "model7"   # production (2026-09-22): model7 (ex final7), trained on FINAL7, full-frame
+    model_key: str = "model1"   # Model 1 = the production UNet (internally model7, trained on FINAL7, full-frame)
     inference: InferenceSettings = field(default_factory=InferenceSettings)
     postprocess: PostprocessSettings = field(default_factory=PostprocessSettings)
     display: DisplaySettings = field(default_factory=DisplaySettings)

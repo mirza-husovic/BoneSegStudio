@@ -4,7 +4,7 @@ segmentation, skeletonization and vectorization.
 The package is organized as independent layers:
 
     config          — dataclasses with all tunable settings and paths
-    models          — model registry + weight loading (extensible to YOLO/SAM2)
+    models          — model registry + weight loading (Model 1, Model 2)
     inference       — device selection and sliding-window inference engine
     data            — image readers (PIL / rasterio) and output writers
     postprocessing  — mask cleanup, skeletonization, vectorization
@@ -15,5 +15,5 @@ Nothing in ``boneseg`` imports FastAPI except ``boneseg.webui``, so the
 whole processing pipeline is usable headless (scripts, notebooks, CLI).
 """
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 APP_NAME = "BoneSeg Studio"

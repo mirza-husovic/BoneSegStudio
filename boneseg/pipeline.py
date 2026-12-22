@@ -11,6 +11,10 @@ The pipeline is split into two stages with different costs:
 :meth:`BonePipeline.export` writes artifacts, and
 :meth:`BonePipeline.process_folder` implements batch mode on top of the same
 two stages.
+
+Naming: "centerline" in this code is the middle line of the stroke a model
+draws along a bone's edge, i.e. the bone OUTLINE that the user interface and
+the exports show.
 """
 
 from __future__ import annotations
@@ -58,7 +62,7 @@ from boneseg.postprocessing import (
     rasterize_polylines,
     remove_component_at,
 )
-from boneseg.postprocessing.vectorize import Polyline, rings_to_geojson_dict
+from boneseg.postprocessing.vectorize import Polyline
 
 logger = get_logger(__name__)
 
@@ -179,6 +183,21 @@ class BonePipeline:
         )
 
         t0 = time.time()
+        crt = getattr(self.engine, "last_combo", None)
+        if crt is not None and crt["prob"] is prob and abs(settings.sam_threshold - crt["sam_thr"]) > 1e-6:
+            # Model 2 with a new SAM 3 threshold: rebuild the outlines from the cached
+            # SAM 3 candidates (no second SAM 3 pass). The stroke map is updated IN
+            # PLACE so the caller's cached prob stays the same object.
+            from boneseg.inference.combo import build_combo
+            out, info = build_combo(crt["cache"], settings.sam_threshold)
+            np.copyto(prob, out)
+            crt.update(info)
+        if crt is not None and crt["prob"] is prob:
+            # The strokes already are finished outlines: only the threshold
+            # applies, the cleanup settings are for Model 1's raw prediction.
+            mask = threshold_and_clean(prob, settings.threshold, 0)
+            return self._assemble_combo(source_path, image, georef, prob, mask, settings, crt,
+                                        inference_seconds, t0)
         if settings.threshold_mode == "adaptive":
             mask = adaptive_threshold_and_clean(
                 prob,
@@ -193,6 +212,9 @@ class BonePipeline:
                 prob, settings.threshold, settings.min_component_px,
                 erode_px=settings.erode_px,
             )
+        if settings.split_wide:
+            from boneseg.postprocessing.cleanup import split_wide_bands
+            mask = split_wide_bands(mask, factor=settings.split_wide_factor)
         return self._assemble(
             source_path, image, georef, prob, mask, settings, inference_seconds, time.time() - t0
         )
@@ -390,7 +412,7 @@ class BonePipeline:
             skeleton, graph = apply_centerline_edits(base_skeleton, cl_add, cl_remove)
         else:
             graph = build_skeleton_graph(mask, settings.skeleton_algo)
-            unpruned = graph_to_image(graph, mask.shape)  # full medial axis
+            unpruned = graph_to_image(graph, mask.shape)  # before pruning
             if graph is not None:
                 graph = prune_graph(
                     graph,
@@ -440,6 +462,41 @@ class BonePipeline:
         )
         return result
 
+    def _assemble_combo(self, source_path, image, georef, prob, mask, settings, crt,
+                        inference_seconds, t0) -> PipelineResult:
+        """Model 2: its outlines ARE the drawing (one closed line per bone), so they
+        become the centerlines verbatim instead of being re-derived from the mask —
+        thinning would fuse touching bones into one line. Uncertain outlines
+        (probably stone) join when the threshold is at or below their value."""
+        cut = settings.threshold
+        polylines_px = []
+        for p, closed, val in crt["lines"]:
+            if val < cut:
+                continue
+            line = [(float(x), float(y)) for x, y in p]
+            if closed:
+                line.append(line[0])
+            polylines_px.append(line)
+        result = PipelineResult(
+            source_path=Path(source_path),
+            image=image,
+            georef=georef,
+            prob=prob,
+            mask=mask,
+            skeleton=rasterize_polylines(polylines_px, mask.shape),
+            polylines_px=polylines_px,
+            polylines_out=polylines_px_to_output(polylines_px, georef),
+            rings_out=None,
+            n_components=len(polylines_px),     # one outline per bone (touching strokes would undercount)
+            fg_pixels=int(mask.sum()),
+            inference_seconds=inference_seconds,
+            postprocess_seconds=time.time() - t0,
+        )
+        result.stats["combo"] = dict(objects=crt["objects"], bones=crt["bones"], uncertain=crt["uncertain"],
+                                     sam_threshold=crt["sam_thr"])
+        logger.info("Model 2 result: %d outlines (threshold %.2f)", len(polylines_px), cut)
+        return result
+
     def process(
         self,
         path: Path,
@@ -478,24 +535,20 @@ class BonePipeline:
             written.append(save_skeleton_png(result.skeleton, out_dir / f"{stem}_skeleton.png"))
         if export.save_geojson:
             written.append(
-                save_geojson(result.polylines_out, out_dir / f"{stem}_centerlines.geojson", result.georef)
+                save_geojson(result.polylines_out, out_dir / f"{stem}_outlines.geojson", result.georef)
             )
-            polygons_path = out_dir / f"{stem}_polygons.geojson"
-            with open(polygons_path, "w", encoding="utf-8") as f:
-                json.dump(rings_to_geojson_dict(result.rings(), result.georef), f)
-            written.append(polygons_path)
         if export.save_dxf:
             # The photo rides along as an IMAGE underlay (written next to
             # the DXF, rectified when georeferenced) so any CAD opens it
             # already under the vectors.
-            dxf_path = save_dxf(result.rings(), result.polylines_out,
+            dxf_path = save_dxf(result.polylines_out,
                                 out_dir / f"{stem}.dxf", result.georef,
                                 image_rgb=result.image)
             if dxf_path is not None:
                 written.append(dxf_path)
         if export.save_svg:
             written.append(
-                save_svg(result.polylines_px, out_dir / f"{stem}_centerlines.svg",
+                save_svg(result.polylines_px, out_dir / f"{stem}_outlines.svg",
                          width=result.width, height=result.height)
             )
         if export.save_geotiff:
@@ -510,7 +563,7 @@ class BonePipeline:
                 result.image, result.mask, result.polylines_px, result.georef,
                 out_dir / f"{stem}_plate.pdf",
                 label=stem, site=export.plate_site, note=export.plate_note,
-                model_name=self.engine.spec.key,
+                model_name=self.engine.spec.display_name.split(" — ")[0],
                 overlay_opacity=min(display.overlay_opacity, 0.4),
             )
             if plate_path is not None:
@@ -573,7 +626,7 @@ class BonePipeline:
                             result.image, result.mask, result.polylines_px,
                             result.georef, label=path.stem,
                             site=export.plate_site, note=export.plate_note,
-                            model_name=self.engine.spec.key,
+                            model_name=self.engine.spec.display_name.split(" — ")[0],
                             overlay_opacity=min(display.overlay_opacity, 0.4))
                         if fig is not None:
                             catalog.savefig(fig)
@@ -617,7 +670,7 @@ class BonePipeline:
         summary_path = output_dir / "batch_summary.json"
         with open(summary_path, "w", encoding="utf-8") as f:
             json.dump({
-                "model": self.engine.spec.key,
+                "model": self.engine.spec.display_name.split(" — ")[0],
                 "device": self.engine.device_info.label,
                 "threshold": postprocess.threshold,
                 "tta": inference.use_tta,

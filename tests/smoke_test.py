@@ -84,7 +84,7 @@ def main() -> int:
     dxf_path = next(p for p in written if Path(p).suffix == ".dxf")
     doc = ezdxf.readfile(str(dxf_path))
     layers = {ly.dxf.name for ly in doc.layers}
-    assert {"BONE_OUTLINE", "BONE_CENTERLINE"} <= layers, f"bad DXF layers: {layers}"
+    assert {"BONE_OUTLINE", "PHOTO"} <= layers, f"bad DXF layers: {layers}"
     n_ent = len(doc.modelspace())
     assert n_ent > 0, "DXF has no entities"
     print(f"[6/6] DXF round-trip OK: layers {sorted(layers)}, {n_ent} entities")

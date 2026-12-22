@@ -2,8 +2,7 @@
  *
  * One Canvas 2D view for everything: overlay / original / mask / skeleton,
  * with pan+zoom, brush/eraser painting, component select+delete and a
- * dirty-rect undo/redo history. No WebGL, no frameworks — the previous
- * Gradio ImageEditor white-screened on tool switches; this one cannot.
+ * dirty-rect undo/redo history. No WebGL, no frameworks.
  *
  * The mask lives in an offscreen canvas at "edit resolution" (long side
  * capped server-side). Edits are POSTed back as a PNG; the server applies
@@ -291,10 +290,12 @@ function draw() {
     fillBg("#000");
     if (S.hasMask) ctx.drawImage(S.mask, 0, 0);
   } else if (S.mode === "skeleton") {
-    fillBg("#000");
-    ctx.globalAlpha = 0.45;
+    // Dim the photo with ONE black veil over the whole frame. (Drawing the
+    // backdrop and the edit window each at 45 % stacked the alpha where they
+    // overlap, so the window showed up as a lighter patch over the rest.)
     drawPhoto();
-    ctx.globalAlpha = 1;
+    ctx.fillStyle = "rgba(0,0,0,0.55)";
+    ctx.fillRect(...fullRect());
     if (S.hasSkel) strokeVectors(ctx, SKEL_COLOR);
   } else if (S.mode === "clean") {
     fillBg("#ffffff");
@@ -428,8 +429,10 @@ function draw() {
   if (S.tool === "gcp" && gcps.length) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     gcps.forEach((g, i) => {
-      const sx = S.view.tx + g.px * k;
-      const sy = S.view.ty + g.py * k;
+      // GCPs live in FULL-image pixels, so they stay put when the edit
+      // window is swapped under them (zooming in/out).
+      const sx = S.view.tx + (g.px - S.edit.x) * S.edit.scale * k;
+      const sy = S.view.ty + (g.py - S.edit.y) * S.edit.scale * k;
       ctx.strokeStyle = "#ff9d00";
       ctx.lineWidth = 1.6;
       ctx.beginPath();
@@ -625,7 +628,7 @@ function strokeBegin(ix, iy) {
   const layer = activeLayer();
   if (layer === "mask" && S.vectorsLocked && !S.lockWarned) {
     S.lockWarned = true;
-    toast("Your hand-drawn centerlines are locked — mask edits no longer redraw " +
+    toast("Your hand-drawn outlines are locked — mask edits no longer redraw " +
           "them. Erased mask drops the lines on it; newly painted mask gets its " +
           "own line. Only Run / Apply settings rebuilds everything.", "", 9000);
   }
@@ -706,11 +709,11 @@ function selectComponentAt(ix, iy) {
   if (layer === "skel") {
     const tol = NODE_HIT_PX / S.view.k;
     const seg = nearestSegment(ix, iy, Math.max(tol, 6 / S.view.k));
-    if (!seg) { clearSelection(); toast("No centerline under that point."); return; }
+    if (!seg) { clearSelection(); toast("No outline under that point."); return; }
     S.selection = { layer: "skel", vectorLi: seg.li };
     updateEditButtons();
     requestDraw();
-    toast("Selected centerline — press Delete to remove it.", "ok", 3500);
+    toast("Selected outline — press Delete to remove it.", "ok", 3500);
     return;
   }
   const what = "mask component";
@@ -793,7 +796,7 @@ function deleteSelection() {
     S.selection = null;
     updateEditButtons();
     requestDraw();
-    toast("Centerline deleted.", "ok", 2500);
+    toast("Outline deleted.", "ok", 2500);
     return;
   }
   const ctx2 = layerCtx(sel.layer);
@@ -1019,7 +1022,7 @@ function snapPoint(ix, iy) {
 /* --- node tool operations ---------------------------------------------- */
 function nodeSelectAt(ix, iy) {
   if (!(S.vectors && S.vectors.length)) {
-    toast("No centerlines yet — run inference or draw with the Line pen.");
+    toast("No outlines yet — run inference or draw with the Line pen.");
     return true;                 // nothing to marquee either
   }
   clearSelection();
@@ -1159,7 +1162,7 @@ function keepFinish() {
   }
   clearSelection();
   if (activeLayer("keep") === "skel") {
-    if (!S.vectors || !S.vectors.length) { toast("No centerlines yet."); return; }
+    if (!S.vectors || !S.vectors.length) { toast("No outlines yet."); return; }
     snapshotVectors();
     const { removed, cut } = keepVectorsInRect(x0, y0, x1, y1);
     if (!removed && !cut) {
@@ -1233,7 +1236,7 @@ function insertNodeAt(ix, iy) {
 function cutLineAt(ix, iy) {
   const tol = Math.max(NODE_HIT_PX / S.view.k, 3 / S.view.k);
   const seg = nearestSegment(ix, iy, tol);
-  if (!seg) { toast("Point at a centerline to cut it (X).", "", 3000); return; }
+  if (!seg) { toast("Point at an outline to cut it (X).", "", 3000); return; }
   const line = S.vectors[seg.li];
   snapshotVectors();
   const cut = [seg.cx, seg.cy];
@@ -1245,7 +1248,7 @@ function cutLineAt(ix, iy) {
   S.nodeSel = null; S.nodeMulti = [];
   markVecDirty();
   requestDraw();
-  toast("Cut — the two halves are separate centerlines now.", "ok", 3000);
+  toast("Cut — the two halves are separate outlines now.", "ok", 3000);
 }
 
 /* Join the endpoint under the cursor (or the selected one) to the nearest
@@ -1277,7 +1280,7 @@ function joinNear(ix, iy) {
     }
     from = best;
   }
-  if (!from) { toast("Point at the end of a centerline to join it (J).", "", 3500); return; }
+  if (!from) { toast("Point at the end of an outline to join it (J).", "", 3500); return; }
   let mate = null;
   for (let li = 0; li < V.length; li++) {
     if (li === from.li) continue;
@@ -1286,7 +1289,7 @@ function joinNear(ix, iy) {
       if (d <= tol && (!mate || d < mate.d)) mate = { ...e, d };
     }
   }
-  if (!mate) { toast(`No other centerline end within ${JOIN_PX} px to join to.`, "", 4000); return; }
+  if (!mate) { toast(`No other outline end within ${JOIN_PX} px to join to.`, "", 4000); return; }
   snapshotVectors();
   const a = V[from.li].slice(), b = V[mate.li].slice();
   if (from.vi === 0) a.reverse();          // A must END at the join
@@ -1299,7 +1302,7 @@ function joinNear(ix, iy) {
   S.nodeSel = null; S.nodeMulti = [];
   markVecDirty();
   requestDraw();
-  toast(`Joined — ${merged.length} points in one centerline.`, "ok", 3000);
+  toast(`Joined — ${merged.length} points in one outline.`, "ok", 3000);
 }
 
 function deleteNode() {
@@ -1432,7 +1435,7 @@ $("#samblank").addEventListener("click", async () => {
 
 /* --- vector line pen (click to place points) --------------------------- */
 function vecPenAdd(ix, iy) {
-  if (!S.result) { toast("Run inference first, then draw centerlines."); return; }
+  if (!S.result) { toast("Run inference first, then draw outlines."); return; }
   if (S.mode === "mask" || S.mode === "original") setMode("overlay");
   const snap = snapPoint(ix, iy);
   if (!S.vecPen) S.vecPen = [];
@@ -1461,8 +1464,7 @@ function finishVecPen(commit) {
 }
 
 async function applyVectorEdits() {
-  if (!S.result) { toast("Run inference first."); return; }
-  if (S.vecPen) finishVecPen(true);
+  if (!S.result) { toast("Run inference first."); return false; }
   setBusy(true);
   try {
     const sum = await apiPost("/api/set_vectors", { polylines: S.vectors || [] });
@@ -1470,8 +1472,10 @@ async function applyVectorEdits() {
     await loadMaskAndSkeleton();
     updateStats();
     toast("Vector edits applied — exports now use your polylines.", "ok");
+    return true;
   } catch (err) {
     toast(`Applying vector edits failed: ${err.message}`, "error", 9000);
+    return false;
   } finally {
     setBusy(false);
   }
@@ -1504,7 +1508,7 @@ canvas.addEventListener("pointerdown", (e) => {
   } else if (S.tool === "eraser" && activeLayer() === "skel") {
     // Vector eraser: over Skeleton/Clean the eraser trims the centerline
     // polylines directly, so lines stay crisp vectors while erasing (no raster).
-    if (!S.vectors || !S.vectors.length) { toast("No centerlines to erase yet."); return; }
+    if (!S.vectors || !S.vectors.length) { toast("No outlines to erase yet."); return; }
     clearSelection();
     snapshotVectors();
     S.vecErase = { lastX: p.x, lastY: p.y, changed: false };
@@ -1654,7 +1658,7 @@ window.addEventListener("keydown", (e) => {
         const v = S.vectors[S.nodeSel.li][S.nodeSel.vi];
         cutLineAt(v[0], v[1]);
       } else {
-        toast("Point at a centerline (or select a node) to cut it.", "", 3500);
+        toast("Point at an outline (or select a node) to cut it.", "", 3500);
       }
       break;
     }
@@ -1759,6 +1763,25 @@ function slider(id, valId, fmt = (v) => v) {
   };
 }
 const thresholdSl = slider("#threshold", "#thval");
+const samThrSl = slider("#samthr", "#stval", (v) => parseFloat(v).toFixed(2));
+/* The SAM 3 threshold only exists for Model 2. */
+/* Settings that only shape Model 1's line drawing: Model 2 outlines each bone
+ * itself, so they would silently do nothing. */
+const MODEL1_ONLY = ["#ttacb", "#adaptive", "#adaptivefloor", "#mincomp", "#erode",
+                     "#splitwide", "#prune", "#minskel"];
+function syncModelUi() {
+  const m2 = $("#modelsel").value === "model2";
+  $("#samthrrow").hidden = !m2;
+  $("#model2note").hidden = !m2;
+  for (const id of MODEL1_ONLY) {
+    const el = $(id);
+    el.disabled = m2;
+    const row = el.type === "checkbox" ? el.closest("label") : el.previousElementSibling;
+    for (const x of [el, row]) if (x) x.classList.toggle("off", m2);
+  }
+  syncAdaptiveUi();
+}
+$("#modelsel").addEventListener("change", syncModelUi);
 const minCompSl = slider("#mincomp", "#mcval", (v) => `${v} px`);
 const erodeSl = slider("#erode", "#erval", (v) => (v > 0 ? `${v} px` : "off"));
 const pruneSl = slider("#prune", "#prval", (v) => `${v} px`);
@@ -1769,7 +1792,7 @@ $("#opacity").addEventListener("input", () => { S.opacity = opacitySl.get(); req
 const adaptiveCb = $("#adaptive");
 const adaptiveFloorSl = slider("#adaptivefloor", "#afval");
 function syncAdaptiveUi() {
-  const on = adaptiveCb.checked;
+  const on = adaptiveCb.checked && $("#modelsel").value !== "model2";   // Model 1 only
   // Adaptive replaces the global cutoff: hide the floor row unless it's on,
   // and dim the plain threshold slider so it's clear it no longer applies.
   $("#afloorrow").hidden = !on;
@@ -1788,6 +1811,8 @@ function ppSettings() {
     min_skeleton_px: minSkelSl.get(),
     adaptive: adaptiveCb.checked,
     adaptive_floor: adaptiveFloorSl.get(),
+    split_wide: $("#splitwide").checked,
+    sam_threshold: samThrSl.get(),
   };
 }
 
@@ -1906,31 +1931,59 @@ function renderSkelCanvas() {
 async function setEditView(rect) {
   if (!S.image || S.viewBusy) return;
   S.viewBusy = true;
-  const a = detailRatio();
-  const b = S.view.tx - S.edit.x * a, b2 = S.view.ty - S.edit.y * a;
-  const old = { x: S.edit.x, y: S.edit.y, s: S.edit.scale };
-  const carried = S.vectors;     // setupMaskCanvases() clears these
   try {
     const sum = await apiPost("/api/edit_view", rect || { whole: true });
-    applySummary(sum);
-    await loadPhoto(true);
+    // Fetch EVERYTHING for the new window before touching any state: until
+    // the swap below, the screen keeps drawing the old window consistently
+    // (old photo + old frame + old view), and the user may keep zooming.
+    const photo = (await fetchBitmap("/api/image/photo.jpg")).bitmap;
+    let mask = null, vec = null;
+    const carried = S.vectors;
     if (sum.has_result) {
+      mask = await fetchBitmap("/api/image/mask.png");
+      if (!carried) vec = await apiGet("/api/vectors").catch(() => null);
+    }
+
+    // ---- synchronous swap: no await from here on, so no frame can be
+    // drawn with a half-switched state (that is what made the picture jump
+    // and left stale patches on screen).
+    // The view is read NOW, not when the request started — the user may
+    // have zoomed or panned while the window was loading.
+    const a = detailRatio();
+    const b = S.view.tx - S.edit.x * a, b2 = S.view.ty - S.edit.y * a;
+    const old = { x: S.edit.x, y: S.edit.y, s: S.edit.scale };
+    applySummary(sum);
+    if (S.photo && S.photo.close) S.photo.close();
+    S.photo = photo;
+    setupMaskCanvases(S.edit.width, S.edit.height);
+    S.hasMask = false;
+    S.hasSkel = false;
+    resetEditState();
+    if (mask) {
+      S.maskVersion = parseInt(mask.headers.get("X-Mask-Version") || "-1", 10);
+      S.maskCtx.drawImage(mask.bitmap, 0, 0);
+      mask.bitmap.close();
+      S.hasMask = true;
+      S.tintDirty = true;
       // The polylines are the same geometry in a different frame — re-project
       // them here instead of re-downloading half a megabyte of JSON.
-      if (carried) {
-        const n = S.edit;
-        S.vectors = carried.map((line) => line.map(([x, y]) => [
-          (x / old.s + old.x - n.x) * n.scale,
-          (y / old.s + old.y - n.y) * n.scale,
-        ]));
+      const n = S.edit;
+      const lines = carried
+        ? carried.map((line) => line.map(([x, y]) => [
+            (x / old.s + old.x - n.x) * n.scale,
+            (y / old.s + old.y - n.y) * n.scale,
+          ]))
+        : vec && vec.polylines;
+      if (lines) {
+        S.vectors = lines;
         rebuildVectorPaths();
         renderSkelCanvas();
         S.hasSkel = true;
-        S.skelTint = null;
-        await loadMaskOnly();
       } else {
-        await loadMaskAndSkeleton();
+        S.vectors = null;
+        S.vectorPaths = null;
       }
+      S.skelTint = null;
     }
     S.view.k = a / S.edit.scale;
     S.view.tx = b + S.edit.x * a;
@@ -1942,6 +1995,8 @@ async function setEditView(rect) {
   } finally {
     S.viewBusy = false;
   }
+  // The user may have zoomed/panned on while this window loaded — catch up.
+  maybeSwitchEditView();
 }
 
 /* Zoom in past native detail and the server hands over that REGION at full
@@ -1972,7 +2027,12 @@ function maybeSwitchEditView() {
   }
   clearTimeout(S.viewTimer);
   S.viewTimer = setTimeout(() => {
-    if (wantWhole) { setEditView(null); return; }
+    // Re-decide with the zoom as it is NOW — it may have changed in 350 ms.
+    if (S.viewBusy || S.busy) return;
+    const nowWhole = windowed && detailRatio() < 0.9;
+    const nowFull = detailRatio() >= 1 && (S.edit.scale < 1 || windowed);
+    if (!nowWhole && !nowFull) return;
+    if (nowWhole) { setEditView(null); return; }
     const v = viewportFullRect();
     // Grow around the viewport, then clamp to the canvas cap and the image.
     // The floor matters: a window barely bigger than the viewport would be
@@ -2012,7 +2072,7 @@ function updateStats() {
   const r = S.result;
   if (r) {
     t += ` · inference ${r.inference_seconds}s · <b>${r.n_components}</b> components · ` +
-         `<b>${r.n_centerlines}</b> centerlines · fg ${(r.fg_fraction * 100).toFixed(2)}%`;
+         `<b>${r.n_centerlines}</b> outlines · fg ${(r.fg_fraction * 100).toFixed(2)}%`;
     if (r.edited) t += " · ✏️ edited";
   } else {
     t += " · not processed yet";
@@ -2026,15 +2086,15 @@ function updateStats() {
 /* Actions: open / infer / postprocess / apply edits                    */
 /* ------------------------------------------------------------------ */
 function confirmDiscardEdits(rebuild = false) {
-  if (S.dirty || S.vecDirty) {
+  if (hasUnappliedEdits()) {
     if (!confirm("You have unapplied edits — they will be lost. Continue?")) return false;
   }
   // A rebuild (inference / Apply settings) starts from the probability map
   // again, so hand-drawn centerlines that were already APPLIED go too — the
   // one way left to lose that work, so it asks first.
   if (rebuild && S.result && S.result.edited) {
-    return confirm("This rebuilds the mask and centerlines from scratch — your " +
-                   "hand edits (drawn/deleted centerlines) will be lost. Continue?");
+    return confirm("This rebuilds the mask and outlines from scratch — your " +
+                   "hand edits (drawn/deleted outlines) will be lost. Continue?");
   }
   return true;
 }
@@ -2146,15 +2206,76 @@ $("#applyedits").addEventListener("click", async () => {
   }
 });
 
+/* Anything drawn in the browser that the server (and so every export) does
+ * not have yet: mask strokes, outline edits, a line still being drawn. */
+function hasUnappliedEdits() {
+  return !!(S.dirty || S.vecDirty || (S.vecPen && S.vecPen.length > 1));
+}
+window.addEventListener("beforeunload", (e) => {
+  if (hasUnappliedEdits()) { e.preventDefault(); e.returnValue = ""; }
+});
+
+const canvasAlpha = (ctx) =>
+  ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height).data;
+
+/* Pending raster strokes as pixel lists against what the server serves, so
+ * they can be replayed on layers that were reloaded in between. */
+async function stashRasterEdits() {
+  const diff = (cur, base) => {
+    const add = [], rem = [];
+    for (let i = 3; i < cur.length; i += 4) {
+      const c = cur[i] >= 128, b = base[i] >= 128;
+      if (c && !b) add.push(i); else if (!c && b) rem.push(i);
+    }
+    return { add, rem };
+  };
+  const { bitmap } = await fetchBitmap("/api/image/mask.png");
+  const c = document.createElement("canvas");
+  c.width = S.mask.width; c.height = S.mask.height;
+  const base = c.getContext("2d", { willReadFrequently: true });
+  base.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  return {
+    mask: diff(canvasAlpha(S.maskCtx), canvasAlpha(base)),
+    skel: S.hasSkel && hasPendingSkelEdits()
+      ? diff(canvasAlpha(S.skelCtx), canvasAlpha(S.sbaseCtx)) : null,
+  };
+}
+
+function replayRaster(ctx, { add, rem }) {
+  const img = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
+  for (const i of add) { img.data[i - 3] = img.data[i - 2] = img.data[i - 1] = img.data[i] = 255; }
+  for (const i of rem) img.data[i] = 0;
+  ctx.putImageData(img, 0, 0);
+}
+
 async function applyEdits() {
-  if (S.vecDirty) { await applyVectorEdits(); return; }
+  if (S.vecPen) finishVecPen(true);
+  let skelReplayed = false;
+  if (S.vecDirty) {
+    // Outlines first, then the mask strokes on top: applying the outlines
+    // reloads both layers, which used to drop strokes made in the same go.
+    let pending = null;
+    if (S.dirty) {
+      try { pending = await stashRasterEdits(); } catch (err) {
+        toast(`Applying edits failed: ${err.message}`, "error", 9000);
+        return;
+      }
+    }
+    if (!(await applyVectorEdits()) || !pending) return;
+    replayRaster(S.maskCtx, pending.mask);
+    if (pending.skel && S.hasSkel) { replayRaster(S.skelCtx, pending.skel); skelReplayed = true; }
+    S.dirty = true;
+    S.tintDirty = true;
+    S.skelTint = null;
+  }
   if (!S.dirty || !S.result) return;
   setBusy(true);
   try {
     const blob = await new Promise((res) => S.mask.toBlob(res, "image/png"));
     const fd = new FormData();
     fd.append("file", blob, "mask.png");
-    if (S.hasSkel && hasPendingSkelEdits()) {
+    if (S.hasSkel && (skelReplayed || hasPendingSkelEdits())) {
       // Client-side diff: which centerline pixels were added / removed
       // relative to the pristine render of the server's vectors.
       const ew = S.edit.width, eh = S.edit.height;
@@ -2228,7 +2349,7 @@ $("#sitename").addEventListener("input",
 /* ------------------------------------------------------------------ */
 $("#exportbtn").addEventListener("click", async () => {
   if (!S.result) { toast("Nothing to export yet — run inference first."); return; }
-  if (S.dirty) { toast("You have unapplied edits — click “Apply edits” first so the export includes them.", "error", 7000); return; }
+  if (hasUnappliedEdits()) { toast("You have unapplied edits — click “Apply edits” first so the export includes them.", "error", 7000); return; }
   const choices = $$("#exportchoices input:checked").map((c) => c.value);
   setBusy(true);
   try {
@@ -2256,11 +2377,11 @@ $("#exportbtn").addEventListener("click", async () => {
 });
 
 /* ------------------------------------------------------------------ */
-/* Save to training set (staging folder, FINAL4 layout)                 */
+/* Save to training set (staging folder)                 */
 /* ------------------------------------------------------------------ */
 $("#trainbtn").addEventListener("click", async () => {
   if (!S.result) { toast("Run inference first — there is nothing to save."); return; }
-  if (S.dirty) { toast("You have unapplied edits — click “Apply edits” first so the saved mask includes them.", "error", 7000); return; }
+  if (hasUnappliedEdits()) { toast("You have unapplied edits — click “Apply edits” first so the saved mask includes them.", "error", 7000); return; }
   setBusy(true);
   try {
     const res = await apiPost("/api/save_training", {
@@ -2287,7 +2408,7 @@ $("#trainbtn").addEventListener("click", async () => {
 /* ------------------------------------------------------------------ */
 /* GCP georeferencing                                                   */
 /* ------------------------------------------------------------------ */
-let gcps = [];       // {px, py, e, n, id} — px/py in edit-image coords
+let gcps = [];       // {px, py, e, n, id} — px/py in FULL-image pixels (window-independent)
 let gcpQueue = [];   // parsed-but-unclicked points {id, e, n}
 let gcpPoints = [];  // ALL parsed file/paste points — auto-match uses these,
                      // so click order (and extra unclicked points) don't matter
@@ -2421,7 +2542,8 @@ $("#gcpcodefilter").addEventListener("input", () => {
 
 function gcpAddPoint(x, y) {
   const q = gcpQueue.shift();
-  gcps.push({ px: x, py: y, e: q ? q.e : "", n: q ? q.n : "", id: q ? q.id : "" });
+  const f = toFull(x, y);   // never store edit-window coords: the window moves
+  gcps.push({ px: f.x, py: f.y, e: q ? q.e : "", n: q ? q.n : "", id: q ? q.id : "" });
   gcpQueueInfo();
   renderGcpTable();
   requestDraw();
@@ -2495,6 +2617,7 @@ $("#gcpapply").addEventListener("click", async () => {
     }
     payload = {
       auto: true,
+      full: true,     // px/py are full-image pixels
       clicks: gcps.map((g) => ({ px: g.px, py: g.py })),
       points: pool.map((p) => ({ id: p.id, e: p.e, n: p.n })),
     };
@@ -2507,6 +2630,7 @@ $("#gcpapply").addEventListener("click", async () => {
       }
     }
     payload = {
+      full: true,
       gcps: gcps.map((g) => ({ px: g.px, py: g.py, e: parseFloat(g.e), n: parseFloat(g.n) })),
     };
   }
@@ -2792,7 +2916,7 @@ function renderBatchTable(rows) {
   }).join("");
   $("#batchtablewrap").innerHTML =
     `<table><tr><th>File</th><th>Status</th><th>Size</th><th>Components</th>` +
-    `<th>Centerlines</th><th>Seconds</th></tr>${cells}</table>` +
+    `<th>Outlines</th><th>Seconds</th></tr>${cells}</table>` +
     `<p class="hint">Click a file name to open it in the editor with its batch result (no re-inference).</p>`;
 }
 
@@ -2852,7 +2976,8 @@ async function init() {
   $("#device").textContent = st.device;
   const sel = $("#modelsel");
   sel.innerHTML = st.models.map((m) =>
-    `<option value="${m.key}" title="${m.description}">${m.name}</option>`).join("");
+    `<option value="${m.key}" title="${m.description}"${m.unavailable ? " disabled" : ""}>` +
+    `${m.name}${m.unavailable ? ` (${m.unavailable})` : ""}</option>`).join("");
   sel.value = st.model_key;
   $("#ttacb").checked = st.defaults.use_tta;
   thresholdSl.set(st.defaults.threshold);
@@ -2862,7 +2987,9 @@ async function init() {
   minSkelSl.set(st.defaults.min_skeleton_px);
   adaptiveCb.checked = !!st.defaults.adaptive;
   adaptiveFloorSl.set(st.defaults.adaptive_floor ?? 0.30);
-  syncAdaptiveUi();
+  $("#splitwide").checked = !!st.defaults.split_wide;
+  samThrSl.set(st.defaults.sam_threshold ?? 0.4);
+  syncModelUi();
   opacitySl.set(st.defaults.opacity);
   S.opacity = st.defaults.opacity;
   $("#outdir").value = st.defaults.out_dir;

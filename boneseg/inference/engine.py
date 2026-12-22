@@ -1,7 +1,7 @@
 """Sliding-window inference engine.
 
-``predict_full`` is a line-for-line port of the validated function in
-``model330b3/predict.py``: reflect-padding so windows cover the edges,
+``predict_full`` is the function the test-set evaluation used:
+reflect-padding so windows cover the edges,
 overlap-averaging of sigmoid probabilities, optional 4-way flip TTA and
 mixed precision on CUDA. Do not "improve" this function without re-running
 the test-set evaluation — its behavior matches the training-time eval.
@@ -168,6 +168,9 @@ class InferenceEngine:
         """Switch to another registered model (reload on next predict)."""
         if model_key != self._model_key:
             logger.info("Switching model: %s -> %s", self._model_key, model_key)
+            if self.spec.family == "combo":
+                from boneseg.inference.combo import unload_sam3
+                unload_sam3()
             self._model_key = model_key
             self._model = None
 
@@ -181,6 +184,18 @@ class InferenceEngine:
         """Run sliding-window inference; returns float32 probability map."""
         self.load()
         assert self._model is not None
+        if self.spec.family == "combo":
+            from boneseg.inference.combo import predict_combo
+
+            def unet(model, img, cb):
+                return predict_full(model, img, patch=settings.patch, stride=settings.stride,
+                                    device=self.device, use_amp=settings.use_amp, tta=False,
+                                    batch_size=settings.batch_size, progress_cb=cb)
+
+            prob, info = predict_combo(img_rgb, self._model, self.device, unet, progress_cb)
+            # The pipeline takes the outlines from here, matched by the prob map's identity.
+            self.last_combo = dict(prob=prob, **info)
+            return prob
         return predict_full(
             self._model,
             img_rgb,

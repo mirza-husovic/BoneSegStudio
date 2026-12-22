@@ -39,6 +39,11 @@
 
     <section>
       <div class="sect-title">Segmentation</div>
+      <div id="samthrrow" hidden>
+        <label class="lbl" title="Model 2: how sure SAM 3 must be that an object is a bone. Lower = more bones found, but also more stones and false outlines. 0.40 = the tested setting. Changes apply with Apply settings, without re-running inference.">SAM 3 threshold <span id="stval" class="val"></span></label>
+        <input id="samthr" type="range" min="0.20" max="0.80" step="0.05">
+      </div>
+      <div id="model2note" class="hint" hidden>Model 2 uses only the two thresholds. An outline that Model 1 rates as stone is left out unless the threshold is 0.45 or lower.</div>
       <label class="lbl">Threshold <span id="thval" class="val"></span></label>
       <input id="threshold" type="range" min="0.05" max="0.95" step="0.05">
       <label class="lbl"><input id="adaptive" type="checkbox"> Adaptive threshold <span class="hint">(split touching bones)</span></label>
@@ -48,6 +53,7 @@
       <input id="mincomp" type="range" min="0" max="500" step="1">
       <label class="lbl">Thin prediction (px) <span id="erval" class="val"></span></label>
       <input id="erode" type="range" min="0" max="4" step="1">
+      <label class="lbl" title="Where a stroke is clearly wider than usual, two bone edges have probably merged: cut it along the middle into two lines. Can double a single line where the model was unsure."><input id="splitwide" type="checkbox"> Split merged lines <span class="hint">(wide bands → two lines)</span></label>
       <div class="sect-title">Skeleton</div>
       <label class="lbl">Branch pruning (px) <span id="prval" class="val"></span></label>
       <input id="prune" type="range" min="0" max="100" step="1">
@@ -96,17 +102,17 @@
         <button data-mode="original" class="tbtn" title="Original (2)">Original</button>
         <button data-mode="mask" class="tbtn" title="Mask (3)">Mask</button>
         <button data-mode="skeleton" class="tbtn" title="Skeleton over photo (4)">Skeleton</button>
-        <button data-mode="clean" class="tbtn" title="Clean skeleton — black centerlines on white (5)">Clean</button>
+        <button data-mode="clean" class="tbtn" title="Clean — black bone outlines on white (5)">Clean</button>
       </div>
       <div class="sep"></div>
       <div class="group" id="tools">
         <button data-tool="pan" class="tbtn active" title="Pan (H) — middle/right mouse or Space always pans">✋ Pan</button>
         <button data-tool="brush" class="tbtn" title="Brush (B) — draw bone">🖌 Brush</button>
-        <button data-tool="eraser" class="tbtn" title="Eraser (E) — removes mask; in Skeleton/Clean view removes centerlines">◻ Eraser</button>
+        <button data-tool="eraser" class="tbtn" title="Eraser (E) — removes mask; in Skeleton/Clean view removes bone outlines">◻ Eraser</button>
         <button data-tool="pen" class="tbtn" title="Line pen (P) — click to place points, double-click or Enter to finish. Snaps to existing lines (green ring) so joins are exact">✒ Line</button>
         <button data-tool="node" class="tbtn" title="Nodes (N) — drag a point to move it; double-click a line to insert a point; click a line then Del removes it; drag a rectangle over points to select many, then Del">◈ Nodes</button>
-        <button data-tool="select" class="tbtn" title="Select component (S) — click a blob (or a centerline in Skeleton/Clean view), then Delete">⬚ Select</button>
-        <button data-tool="keep" class="tbtn" title="Keep area (K) — drag a rectangle around the skeleton; everything OUTSIDE it is deleted (centerlines in Skeleton/Clean view, mask in the other views). Ctrl+Z undoes, Apply edits saves">⛶ Keep</button>
+        <button data-tool="select" class="tbtn" title="Select component (S) — click a blob (or a bone outline in Skeleton/Clean view), then Delete">⬚ Select</button>
+        <button data-tool="keep" class="tbtn" title="Keep area (K) — drag a rectangle around the skeleton; everything OUTSIDE it is deleted (bone outlines in Skeleton/Clean view, mask in the other views). Ctrl+Z undoes, Apply edits saves">⛶ Keep</button>
         <button data-tool="gcp" class="tbtn" title="Georeference (G) — click 3+ points on the photo, enter their surveyed E/N, Apply">🌍 GCP</button>
         <button data-tool="sam" class="tbtn" title="SAM prompt (M) — click=include, Shift+click=exclude, drag=box. Any feature, not just bones.">🪄 Sam</button>
       </div>
@@ -121,7 +127,7 @@
         <button id="delselbtn" class="tbtn" title="Delete selected component (Del)" hidden>🗑 Delete selected</button>
       </div>
       <div class="sep"></div>
-      <button id="applyedits" class="btn primary sm" title="Rebuild skeleton + vectors from your edited mask" disabled>✓ Apply edits</button>
+      <button id="applyedits" class="btn primary sm" title="Save your edits into the result — exports use only applied edits" disabled>✓ Apply edits</button>
       <div class="spacer"></div>
       <span id="zoomlabel" class="hint"></span>
       <button id="fitbtn" class="tbtn" title="Fit to window (F, double-click)">⤢ Fit</button>
@@ -207,7 +213,7 @@
       <div id="emptystate">
         <div class="big">🦴</div>
         <div>Open an image (or drop it here), then <b>Run inference</b>.</div>
-        <div class="hint">Wheel = zoom (zoom in past 100% to edit at full resolution) · drag / middle mouse / Space = pan · B brush · E eraser · P line pen · N nodes · X cut a centerline · J join two ends · S select+Delete · Ctrl+Z undo</div>
+        <div class="hint">Wheel = zoom (zoom in past 100% to edit at full resolution) · drag / middle mouse / Space = pan · B brush · E eraser · P line pen · N nodes · X cut an outline · J join two ends · S select+Delete · Ctrl+Z undo</div>
       </div>
     </div>
 
@@ -268,8 +274,7 @@
         <div class="checkgrid">
           <label class="check"><input id="sitephotos" type="checkbox" checked> Photos</label>
           <label class="check"><input id="sitelabels" type="checkbox" checked> Labels</label>
-          <label class="check" title="The bone drawing exactly as in BoneSeg's Skeleton view — one line along every bone's edge"><input id="sitecenter" type="checkbox" checked> Bone lines</label>
-          <label class="check" title="Both edges of the model's thin stroke (a double line) — only for checking the raw mask"><input id="siteoutlines" type="checkbox"> Mask edges</label>
+          <label class="check" title="The bone drawing exactly as in BoneSeg's Skeleton view — one outline along every bone's edge"><input id="sitecenter" type="checkbox" checked> Bone outlines</label>
         </div>
         <label class="lbl">Photo opacity</label>
         <input id="siteopacity" type="range" min="0.1" max="1" step="0.05" value="1">

@@ -72,6 +72,9 @@
   }
   function openSite() {
     showPanel();
+    if (hasUnappliedEdits()) {
+      toast("The map shows the last applied drawing — click “Apply edits” in the editor to include your latest edits.", "", 8000);
+    }
     loadLeaflet().then(() => {
       if (map) map.invalidateSize();
       // Refresh: the editor grave may have new GCPs or new edits since.
@@ -224,7 +227,6 @@
     // smoothFactor: Leaflet's own per-zoom simplification (default 1 px)
     // would re-cut the curves the server already thinned for display.
     const sf = 0.25;
-    if ((g.rings || []).length) it.rings = L.polyline(g.rings, { color: c, weight: 1.6, opacity: 0.95, interactive: false, smoothFactor: sf });
     if ((g.lines || []).length) it.lines = L.polyline(g.lines, { color: c, weight: 1.1, opacity: 0.9, interactive: false, smoothFactor: sf });
     const shape = g.footprint || hullOf(g);
     if (shape) {
@@ -239,7 +241,7 @@
 
   function dropLayers(it) {
     it.dead = true;
-    for (const l of [it.photo, it.rings, it.lines, it.frame, it.label]) if (l && map) map.removeLayer(l);
+    for (const l of [it.photo, it.lines, it.frame, it.label]) if (l && map) map.removeLayer(l);
     if (it.photoUrl) URL.revokeObjectURL(it.photoUrl);
   }
 
@@ -264,7 +266,6 @@
     toggle(it.photo, wantPhoto);
     toggle(it.frame, on);
     toggle(it.label, on && $("#sitelabels").checked);
-    toggle(it.rings, on && $("#siteoutlines").checked);
     toggle(it.lines, on && ($("#sitecenter").checked || !!it.g.edited_lines));
     if (it.photo && map.hasLayer(it.photo)) it.photo.bringToBack();
     if (baseLayer) baseLayer.bringToBack();
@@ -412,9 +413,9 @@
 
   /* ---------------- display controls ---------------- */
   $("#sitebase").addEventListener("change", (e) => setBasemap(e.target.value));
-  for (const id of ["#sitephotos", "#siteoutlines", "#sitecenter", "#sitelabels"]) {
+  for (const id of ["#sitephotos", "#sitecenter", "#sitelabels"]) {
     $(id).addEventListener("change", () => {
-      const key = id.slice(1) + (id === "#siteoutlines" || id === "#sitecenter" ? "_v2" : "");
+      const key = id.slice(1) + (id === "#sitecenter" ? "_v2" : "");
       store.set(key, $(id).checked ? "1" : "0");
       refreshAll();
     });
@@ -452,7 +453,7 @@
       const r = await apiPost("/api/site/export", {
         graves: chosen, out_base: out, crs: site && site.crs, formats,
         photos: $("#siteexportphotos").checked && $("#sitephotos").checked,
-        outlines: $("#siteoutlines").checked, centerlines: $("#sitecenter").checked,
+        lines: $("#sitecenter").checked,
         labels: $("#sitelabels").checked, title: $("#sitetitle").value,
       });
       const names = r.files.filter((f) => !/_photos[\\/]/.test(f)).map((f) => f.split(/[\\/]/).pop());
@@ -478,9 +479,8 @@
   /* ---------------- restore ---------------- */
   $("#sitevec").value = store.get("vecdir", "");
   $("#sitebase").value = store.get("base", "esri");
-  // v2 keys: the old defaults (outlines on, centerlines off) were wrong — the
-  // centerlines ARE the drawing — so stored v1 choices must not carry over.
-  for (const [id, def] of [["sitephotos", "1"], ["siteoutlines_v2", "0"], ["sitecenter_v2", "1"], ["sitelabels", "1"]]) {
+  // v2 key: an old default (bone lines off) was wrong — they ARE the drawing.
+  for (const [id, def] of [["sitephotos", "1"], ["sitecenter_v2", "1"], ["sitelabels", "1"]]) {
     $("#" + id.replace("_v2", "")).checked = store.get(id, def) === "1";
   }
   renderSources();
